@@ -109,7 +109,14 @@
         geminiApiKey: '',
         geminiModel: 'gemini-helium',
         language: 'English (auto-detect mixed)',
-        theme: 'light'
+        theme: 'light',
+        lock: {
+          enabled: false,
+          salt: '',
+          hash: '',
+          bioCredId: '',
+          autoLock: true
+        }
       },
       categories: JSON.parse(JSON.stringify(DEFAULT_CATEGORIES)),
       topics: createSeedTopics()
@@ -121,8 +128,13 @@
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return defaultState();
       const parsed = JSON.parse(raw);
+      const def = defaultState();
       return {
-        settings: { ...defaultState().settings, ...(parsed.settings || {}) },
+        settings: {
+          ...def.settings,
+          ...(parsed.settings || {}),
+          lock: { ...def.settings.lock, ...((parsed.settings && parsed.settings.lock) || {}) }
+        },
         categories: parsed.categories && parsed.categories.office && parsed.categories.personal
           ? parsed.categories
           : JSON.parse(JSON.stringify(DEFAULT_CATEGORIES)),
@@ -961,11 +973,148 @@ ${JSON.stringify(context)}`;
     `).join('');
   }
 
+  // ---- App Lock (Salted SHA-256 PIN/Password + WebAuthn Fingerprint/Biometrics) ----
+  let bioSupported = false;
+  let hiddenAt = 0;
+
+  async function detectBiometrics() {
+    try {
+      if (window.PublicKeyCredential && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) {
+        bioSupported = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+      }
+    } catch {
+      bioSupported = false;
+    }
+  }
+
+  function bytesToB64(bytes) {
+    let bin = '';
+    bytes.forEach((b) => { bin += String.fromCharCode(b); });
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function b64ToBytes(b64) {
+    const pad = b64.replace(/-/g, '+').replace(/_/g, '/');
+    const bin = atob(pad + '='.repeat((4 - (pad.length % 4)) % 4));
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return arr;
+  }
+
+  async function hashPin(pin, salt) {
+    const data = new TextEncoder().encode(`${salt}:${pin}`);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    return bytesToB64(new Uint8Array(digest));
+  }
+
+  function setLockedUI(locked) {
+    const lockScreen = document.getElementById('lock-screen');
+    const header = document.getElementById('app-header');
+    const shell = document.getElementById('app-shell');
+    const lockNowBtn = document.getElementById('lock-now-btn');
+    const bioBtn = document.getElementById('bio-unlock-btn');
+    const divider = document.getElementById('lock-divider');
+    const errEl = document.getElementById('lock-error');
+
+    const lockEnabled = Boolean(state.settings.lock && state.settings.lock.enabled && state.settings.lock.hash);
+    lockNowBtn.classList.toggle('hidden', !lockEnabled);
+
+    if (locked && lockEnabled) {
+      header.classList.add('hidden');
+      shell.classList.add('hidden');
+      lockScreen.classList.remove('hidden');
+      errEl.classList.add('hidden');
+      document.getElementById('lock-pin-input').value = '';
+      const hasBio = Boolean(bioSupported && state.settings.lock.bioCredId);
+      bioBtn.classList.toggle('hidden', !hasBio);
+      divider.classList.toggle('hidden', !hasBio);
+    } else {
+      lockScreen.classList.add('hidden');
+      header.classList.remove('hidden');
+      shell.classList.remove('hidden');
+    }
+  }
+
+  function updateLockSettingsUI() {
+    const lk = state.settings.lock || {};
+    const status = document.getElementById('lock-status-label');
+    const bioBtn = document.getElementById('enable-bio-btn');
+    const rmBtn = document.getElementById('remove-lock-btn');
+    const autoCb = document.getElementById('autolock-checkbox');
+    if (lk.enabled && lk.hash) {
+      status.textContent = lk.bioCredId
+        ? 'Protected: PIN / Password + Fingerprint / Biometrics active on this device.'
+        : 'Protected: PIN / Password lock active on this device.';
+      rmBtn.classList.remove('hidden');
+      bioBtn.classList.toggle('hidden', !bioSupported);
+      bioBtn.textContent = lk.bioCredId ? 'Re-register Fingerprint / Biometrics' : 'Enable Fingerprint / Biometrics';
+    } else {
+      status.textContent = 'Currently unlocked (no PIN set). Set a PIN or password to protect MindVault on this device — on your Fold 7 you can also enable Fingerprint unlock.';
+      rmBtn.classList.add('hidden');
+      bioBtn.classList.add('hidden');
+    }
+    autoCb.checked = lk.autoLock !== false;
+  }
+
+  async function registerBiometric() {
+    if (!bioSupported || !navigator.credentials) {
+      showBanner('Fingerprint / biometric unlock is not supported on this browser.', 'warn');
+      return;
+    }
+    try {
+      const challenge = crypto.getRandomValues(new Uint8Array(32));
+      const userId = crypto.getRandomValues(new Uint8Array(16));
+      const cred = await navigator.credentials.create({
+        publicKey: {
+          challenge,
+          rp: { name: 'MindVault' },
+          user: { id: userId, name: 'owner@mindvault.local', displayName: 'MindVault Owner' },
+          pubKeyCredParams: [{ alg: -7, type: 'public-key' }, { alg: -257, type: 'public-key' }],
+          authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required' },
+          timeout: 60000
+        }
+      });
+      if (cred && cred.rawId) {
+        state.settings.lock.bioCredId = bytesToB64(new Uint8Array(cred.rawId));
+        saveState();
+        updateLockSettingsUI();
+        showBanner('Fingerprint / biometric unlock enabled on this device!', 'ok');
+      }
+    } catch (err) {
+      showBanner(`Biometric setup cancelled or unavailable: ${err.message}`, 'warn');
+    }
+  }
+
+  async function unlockWithBiometric() {
+    const errEl = document.getElementById('lock-error');
+    const credId = state.settings.lock?.bioCredId;
+    if (!credId) return;
+    try {
+      const challenge = crypto.getRandomValues(new Uint8Array(32));
+      const assertion = await navigator.credentials.get({
+        publicKey: {
+          challenge,
+          allowCredentials: [{ type: 'public-key', id: b64ToBytes(credId) }],
+          userVerification: 'required',
+          timeout: 60000
+        }
+      });
+      if (assertion) {
+        setLockedUI(false);
+      }
+    } catch {
+      errEl.textContent = 'Biometric unlock cancelled or failed. You can use your PIN / password instead.';
+      errEl.classList.remove('hidden');
+    }
+  }
+
   // ---- Settings & Backup ----
   function openSettings() {
     document.getElementById('gemini-key-input').value = state.settings.geminiApiKey || '';
     document.getElementById('gemini-model-select').value = state.settings.geminiModel || 'gemini-helium';
     document.getElementById('default-lang-input').value = state.settings.language || '';
+    document.getElementById('new-pin-input').value = '';
+    updateLockSettingsUI();
     document.getElementById('settings-modal').classList.remove('hidden');
   }
 
@@ -1207,8 +1356,77 @@ ${JSON.stringify(context)}`;
       showBanner('Categories updated! Future AI notes will use your new structure.', 'ok');
     });
 
-    // Settings modal
+    // Settings modal & App Lock events
     document.getElementById('settings-btn').addEventListener('click', openSettings);
+    document.getElementById('lock-now-btn').addEventListener('click', () => setLockedUI(true));
+    document.getElementById('bio-unlock-btn').addEventListener('click', unlockWithBiometric);
+
+    document.getElementById('lock-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const pin = document.getElementById('lock-pin-input').value;
+      const errEl = document.getElementById('lock-error');
+      const lk = state.settings.lock || {};
+      if (!pin || !lk.salt || !lk.hash) return;
+      const candidate = await hashPin(pin, lk.salt);
+      if (candidate === lk.hash) {
+        setLockedUI(false);
+      } else {
+        errEl.textContent = 'Incorrect PIN or password. Please try again.';
+        errEl.classList.remove('hidden');
+      }
+    });
+
+    document.getElementById('set-pin-btn').addEventListener('click', async () => {
+      const pin = document.getElementById('new-pin-input').value;
+      if (!pin || pin.length < 4) {
+        showBanner('Please enter a PIN or password of at least 4 characters.', 'warn');
+        return;
+      }
+      if (!window.crypto || !crypto.subtle) {
+        showBanner('Secure hashing requires HTTPS (works on the live GitHub Pages link).', 'warn');
+        return;
+      }
+      const salt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+      const hash = await hashPin(pin, salt);
+      state.settings.lock = {
+        ...(state.settings.lock || {}),
+        enabled: true,
+        salt,
+        hash,
+        autoLock: document.getElementById('autolock-checkbox').checked
+      };
+      saveState();
+      document.getElementById('new-pin-input').value = '';
+      updateLockSettingsUI();
+      setLockedUI(false);
+      showBanner('App Lock enabled! You can also enable Fingerprint unlock on supported devices.', 'ok');
+    });
+
+    document.getElementById('enable-bio-btn').addEventListener('click', registerBiometric);
+
+    document.getElementById('remove-lock-btn').addEventListener('click', () => {
+      state.settings.lock = { enabled: false, salt: '', hash: '', bioCredId: '', autoLock: true };
+      saveState();
+      updateLockSettingsUI();
+      setLockedUI(false);
+      showBanner('App Lock disabled on this device.', 'ok');
+    });
+
+    document.getElementById('autolock-checkbox').addEventListener('change', (e) => {
+      state.settings.lock.autoLock = e.target.checked;
+      saveState();
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      const lk = state.settings.lock || {};
+      if (!lk.enabled || lk.autoLock === false) return;
+      if (document.hidden) {
+        hiddenAt = Date.now();
+      } else if (hiddenAt && Date.now() - hiddenAt > 5 * 60 * 1000) {
+        setLockedUI(true);
+      }
+    });
+
     document.getElementById('save-settings-btn').addEventListener('click', () => {
       state.settings.geminiApiKey = document.getElementById('gemini-key-input').value.trim();
       state.settings.geminiModel = document.getElementById('gemini-model-select').value;
@@ -1281,6 +1499,16 @@ ${JSON.stringify(context)}`;
     }
   }
 
-  bindEvents();
-  render();
+  async function init() {
+    bindEvents();
+    render();
+    await detectBiometrics();
+    if (state.settings.lock && state.settings.lock.enabled && state.settings.lock.hash) {
+      setLockedUI(true);
+    } else {
+      setLockedUI(false);
+    }
+  }
+
+  init();
 })();

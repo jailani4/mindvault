@@ -11,8 +11,37 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
+  <!-- Full-Screen App Lock Overlay (Shown when PIN/Fingerprint lock is enabled) -->
+  <div id="lock-screen" class="lock-screen hidden" role="dialog" aria-modal="true" aria-labelledby="lock-title">
+    <div class="lock-card">
+      <div class="brand-mark lock-mark" aria-hidden="true">M</div>
+      <h2 id="lock-title" class="lock-title">MindVault is Locked</h2>
+      <p class="lock-sub">Unlock with your fingerprint or PIN / password to view your private notes.</p>
+
+      <button type="button" id="bio-unlock-btn" class="record-btn hidden">
+        <span>Unlock with Fingerprint / Biometrics</span>
+      </button>
+
+      <div class="lock-divider hidden" id="lock-divider"><span>or use PIN / password</span></div>
+
+      <form id="lock-form" class="lock-form">
+        <input
+          type="password"
+          id="lock-pin-input"
+          class="lock-input"
+          placeholder="Enter PIN or password"
+          autocomplete="current-password"
+        />
+        <button type="submit" class="primary-btn" style="width:100%;min-height:44px;">Unlock</button>
+      </form>
+
+      <p id="lock-error" class="lock-error hidden"></p>
+      <p class="lock-foot">Data stays strictly inside this device's browser.</p>
+    </div>
+  </div>
+
   <!-- Header -->
-  <header class="app-header">
+  <header class="app-header" id="app-header">
     <div class="header-inner">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">M</div>
@@ -38,6 +67,10 @@
       </nav>
 
       <div class="header-actions">
+        <button class="icon-btn hidden" id="lock-now-btn" title="Lock MindVault now">
+          <span aria-hidden="true">🔒</span>
+          <span class="btn-label">Lock</span>
+        </button>
         <button class="icon-btn" id="theme-toggle-btn" title="Switch light/dark theme">
           <span aria-hidden="true" id="theme-icon">☾</span>
           <span class="btn-label">Theme</span>
@@ -51,7 +84,7 @@
   </header>
 
   <!-- Main Workspace -->
-  <div class="app-shell">
+  <div class="app-shell" id="app-shell">
     <!-- Sidebar: Capture & Flexible Categories -->
     <aside class="sidebar">
       <section class="panel" aria-label="Capture Voice or Files">
@@ -250,6 +283,26 @@
           <button class="secondary-btn" id="export-md-btn">Export Brief (.md)</button>
           <input type="file" id="import-json-input" class="hidden" accept=".json" />
         </div>
+      </div>
+
+      <div class="field" style="padding-top:8px;border-top:1px solid var(--border);">
+        <label>App Lock (Fingerprint / PIN / Password)</label>
+        <p class="field-help" id="lock-status-label">
+          Currently unlocked (no PIN set). Set a PIN or password to protect MindVault on this device — on your Fold 7 you can also enable Fingerprint unlock.
+        </p>
+        <div class="field-row">
+          <input type="password" id="new-pin-input" placeholder="New PIN or password (min 4 chars)" autocomplete="new-password" />
+          <button type="button" class="secondary-btn" id="set-pin-btn">Enable / Update PIN</button>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:4px;">
+          <button type="button" class="secondary-btn hidden" id="enable-bio-btn">Enable Fingerprint / Biometrics</button>
+          <button type="button" class="ghost-btn danger hidden" id="remove-lock-btn" style="padding:6px 10px;border:1px solid var(--border);">Disable Lock</button>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-weight:400;margin-top:4px;cursor:pointer;">
+          <input type="checkbox" id="autolock-checkbox" style="accent-color:var(--accent);" />
+          <span>Auto-lock after 5 minutes away from this tab</span>
+        </label>
+        <p class="field-help">Stored only on this device as a salted hash. Keep a JSON backup in your Google Drive in case you ever forget your PIN.</p>
       </div>
 
       <div class="field" style="padding-top:8px;border-top:1px solid var(--border);">
