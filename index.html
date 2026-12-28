@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="MindVault — AI voice notes, meeting summaries, screenshot reader, and always-current memory for Office and Personal life." />
+  <meta name="theme-color" content="#0F766E" />
+  <title>MindVault — Always-Current Voice Memory</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Header -->
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">M</div>
+        <div>
+          <h1 class="brand-title">MindVault</h1>
+          <div class="brand-status">
+            <span id="ai-status-dot" class="status-dot"></span>
+            <span id="ai-status-text">Local Mode (Add free Gemini key in Settings)</span>
+          </div>
+        </div>
+      </div>
+
+      <nav class="space-switcher" aria-label="Memory Spaces">
+        <button class="space-btn active" data-space="office" id="space-office-btn">
+          Office <span class="count-pill" id="count-office">0</span>
+        </button>
+        <button class="space-btn" data-space="personal" id="space-personal-btn">
+          Personal <span class="count-pill" id="count-personal">0</span>
+        </button>
+        <button class="space-btn" data-space="to_sort" id="space-sort-btn">
+          To Sort <span class="count-pill" id="count-to_sort">0</span>
+        </button>
+      </nav>
+
+      <div class="header-actions">
+        <button class="icon-btn" id="theme-toggle-btn" title="Switch light/dark theme">
+          <span aria-hidden="true" id="theme-icon">☾</span>
+          <span class="btn-label">Theme</span>
+        </button>
+        <button class="icon-btn" id="settings-btn" title="AI Key, Backup &amp; Sync">
+          <span aria-hidden="true">⚙</span>
+          <span class="btn-label">Settings</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <div class="app-shell">
+    <!-- Sidebar: Capture & Flexible Categories -->
+    <aside class="sidebar">
+      <section class="panel" aria-label="Capture Voice or Files">
+        <div class="capture-head">
+          <h2 class="section-label">Capture</h2>
+          <div class="mode-toggle" role="group" aria-label="Recording mode">
+            <button class="mode-btn active" id="mode-thought-btn" data-mode="thought">Thought</button>
+            <button class="mode-btn" id="mode-meeting-btn" data-mode="meeting">Meeting</button>
+          </div>
+        </div>
+
+        <button class="record-btn" id="record-btn">
+          <span class="rec-indicator" aria-hidden="true"></span>
+          <span id="record-label">Tap to Record Thought</span>
+        </button>
+        <p class="capture-hint" id="capture-hint">
+          Splits multiple thoughts &amp; detects newest vs older updates.
+        </p>
+
+        <div id="consent-note" class="consent-note hidden">
+          Meeting mode: Make sure all participants consent before recording.
+        </div>
+
+        <div class="capture-secondary">
+          <button class="secondary-btn" id="paste-open-btn">Paste Text</button>
+          <button class="secondary-btn" id="upload-trigger-btn">Upload / Photo</button>
+          <input
+            type="file"
+            id="file-input"
+            class="hidden"
+            accept="image/*,audio/*,.pdf,.txt,.md,.csv,.json"
+          />
+        </div>
+      </section>
+
+      <section class="panel" id="categories-panel" aria-label="Categories">
+        <div class="cat-head">
+          <h2 class="section-label" id="cat-panel-label">Office Categories</h2>
+          <button class="text-link" id="edit-cats-btn">Edit</button>
+        </div>
+        <div class="cat-list" id="cat-list"></div>
+      </section>
+    </aside>
+
+    <!-- Main Column: Ask Bar + Active Topic Cards -->
+    <main class="main-col">
+      <div class="ask-bar">
+        <input
+          type="text"
+          id="ask-input"
+          class="ask-input"
+          placeholder="Ask My Memory (e.g. What is the latest renewal quote or launch date?)"
+        />
+        <button class="primary-btn" id="ask-btn">Ask</button>
+      </div>
+
+      <div id="ask-result" class="ask-result hidden">
+        <div class="ask-result-head">
+          <span id="ask-result-title">Answer (Current Memory Only)</span>
+          <button class="ghost-btn" id="ask-close-btn">Dismiss</button>
+        </div>
+        <div class="ask-result-body" id="ask-result-body"></div>
+      </div>
+
+      <div id="status-banner" class="banner info hidden">
+        <span id="status-banner-text"></span>
+        <button class="ghost-btn" id="status-banner-close">Dismiss</button>
+      </div>
+
+      <div class="brief-bar">
+        <div>
+          <h2 class="brief-title" id="brief-title">Office • All Topics</h2>
+          <p class="brief-sub" id="brief-sub">Showing only latest active versions. Older updates stay safely inside History.</p>
+        </div>
+        <input
+          type="search"
+          id="filter-input"
+          class="filter-input"
+          placeholder="Filter topics..."
+        />
+      </div>
+
+      <div id="cards-list" class="cards-list"></div>
+    </main>
+  </div>
+
+  <!-- Modal: Paste Text (WhatsApp / Outlook / Chat / Old Notes) -->
+  <div id="paste-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="paste-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 class="modal-title" id="paste-modal-title">Paste Chat, Email, or Note</h3>
+        <button class="ghost-btn" data-close="paste-modal">Close</button>
+      </div>
+
+      <div class="field">
+        <label for="paste-source">Source</label>
+        <select id="paste-source">
+          <option value="WhatsApp Paste">WhatsApp message / chat</option>
+          <option value="Outlook Email">Outlook email</option>
+          <option value="Gmail Email">Gmail email</option>
+          <option value="Teams / Zoom Notes">Teams / Zoom notes</option>
+          <option value="Old Cloud Doc">Old Trello / Cloud doc</option>
+          <option value="Quick Text Note">Quick typed note</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="paste-date">Optional Event Date (leave blank to auto-detect from text)</label>
+        <input type="date" id="paste-date" />
+        <p class="field-help">If you paste an older message from last week, MindVault compares its actual date against your Current card so it won't overwrite newer news.</p>
+      </div>
+
+      <div class="field">
+        <label for="paste-text">Content</label>
+        <textarea id="paste-text" placeholder="Paste your WhatsApp message, Outlook email, Trello card, or meeting notes here..."></textarea>
+      </div>
+
+      <div class="modal-foot">
+        <button class="secondary-btn" data-close="paste-modal">Cancel</button>
+        <button class="primary-btn" id="paste-submit-btn">Analyze &amp; Organize</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Flexible Category Editor -->
+  <div id="cats-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cats-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 class="modal-title" id="cats-modal-title">Manage Categories</h3>
+        <button class="ghost-btn" data-close="cats-modal">Close</button>
+      </div>
+      <p class="field-help">
+        Rename, add, or remove categories anytime as your workflow evolves. Keywords teach the AI where each voice note, screenshot, or email belongs.
+      </p>
+
+      <div class="field">
+        <label>Editing Space</label>
+        <select id="cats-space-select">
+          <option value="office">Office</option>
+          <option value="personal">Personal &amp; Family</option>
+        </select>
+      </div>
+
+      <div id="cats-editor-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+
+      <button class="secondary-btn" id="add-cat-row-btn" style="width:100%;">+ Add Category</button>
+
+      <div class="modal-foot">
+        <button class="secondary-btn" data-close="cats-modal">Cancel</button>
+        <button class="primary-btn" id="save-cats-btn">Save Categories</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Settings, Free Gemini API Key & Backup -->
+  <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 class="modal-title" id="settings-modal-title">Settings, AI Key &amp; Backup</h3>
+        <button class="ghost-btn" data-close="settings-modal">Close</button>
+      </div>
+
+      <div class="field">
+        <label for="gemini-key-input">Free Google AI Studio (Gemini) API Key</label>
+        <input type="password" id="gemini-key-input" placeholder="AIza..." autocomplete="off" />
+        <p class="field-help">
+          Stored only inside this browser. Get a free key at
+          <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">aistudio.google.com/apikey</a>.
+          Powers voice transcription, screenshot reading, smart newest-vs-oldest context matching, and Ask My Memory.
+        </p>
+      </div>
+
+      <div class="field-row">
+        <div class="field">
+          <label for="gemini-model-select">Gemini Model</label>
+          <select id="gemini-model-select">
+            <option value="gemini-helium">gemini-helium (Recommended)</option>
+            <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Fastest)</option>
+            <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="default-lang-input">Preferred Language(s)</label>
+          <input type="text" id="default-lang-input" placeholder="English (auto-detect mixed)" />
+        </div>
+      </div>
+
+      <div class="field" style="padding-top:8px;border-top:1px solid var(--border);">
+        <label>Free Cross-Device Backup (Fold 7 + Home + Office Laptops)</label>
+        <p class="field-help">
+          Export your full memory as one JSON file and keep it in your Google Drive (or import it on any laptop). Zero subscription, 100% private.
+        </p>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px;">
+          <button class="secondary-btn" id="export-json-btn">Export Backup (.json)</button>
+          <button class="secondary-btn" id="import-json-trigger-btn">Import Backup (.json)</button>
+          <button class="secondary-btn" id="export-md-btn">Export Brief (.md)</button>
+          <input type="file" id="import-json-input" class="hidden" accept=".json" />
+        </div>
+      </div>
+
+      <div class="field" style="padding-top:8px;border-top:1px solid var(--border);">
+        <label>Sample Starter Cards</label>
+        <p class="field-help">Remove the example cards once you start adding your own real Office and Personal notes.</p>
+        <button class="ghost-btn danger" id="clear-samples-btn" style="width:fit-content;padding:6px 10px;border:1px solid var(--border);">
+          Remove Sample Cards Only
+        </button>
+      </div>
+
+      <div class="modal-foot">
+        <button class="secondary-btn" data-close="settings-modal">Cancel</button>
+        <button class="primary-btn" id="save-settings-btn">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

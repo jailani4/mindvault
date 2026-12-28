@@ -1,0 +1,18 @@
+{
+  "name": "MindVault — Voice Memory",
+  "short_name": "MindVault",
+  "description": "AI voice notes, meeting summaries, and always-current memory for Office and Personal life.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F7F7F5",
+  "theme_color": "#0F766E",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
