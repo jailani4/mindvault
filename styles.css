@@ -1123,3 +1123,7 @@ button {
   .capture-head, .cat-head { flex-wrap: wrap; gap: 8px; }
   .capture-secondary { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); }
 }
+.card-actions { min-width: 0; max-width: 100%; }
+.move-select { min-width: 0; }
+.panel, .topic-card, .ask-bar { min-width: 0; }
+@media (max-width: 480px) { .count-pill { padding: 1px 4px; } html[data-text="3"] .count-pill { display: none; } .move-select { width: 100%; } }
