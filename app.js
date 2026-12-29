@@ -314,11 +314,13 @@
   function renderWaiting() {
     const el = $('waiting-list');
     el.classList.toggle('hidden', !state.pending.length);
+    // A recovered recording that was never tried since: say plainly what it is.
+    const found = (p) => p.label === 'Recovered recording' && /^This recording was saved/.test(p.error);
     el.innerHTML = state.pending.map((p) => `<div class="waiting-item" data-pending="${escapeHtml(p.id)}">
-      <strong>${escapeHtml(p.label)}, ${escapeHtml(formatDate(C.localDay(p.capturedAt)))}</strong>
-      <span>${escapeHtml(p.status === 'failed' ? p.error : p.status === 'working' ? 'Reading it now...' : 'Waiting for its turn')}</span>
+      <strong>${escapeHtml(found(p) ? 'Old recording without a note' : p.label)}, ${escapeHtml(formatDate(C.localDay(p.capturedAt)))}</strong>
+      <span>${escapeHtml(p.status === 'working' ? 'Reading it now...' : p.status !== 'failed' ? 'Waiting for its turn' : found(p) ? 'You recorded this before, but there is no note for it. Play it first. Then make a note from it, or delete it.' : p.error)}</span>
       <div class="entry-tools">
-        ${p.status === 'failed' ? '<button class="secondary-btn" data-act="retry">Try again</button>' : ''}
+        ${p.status === 'failed' ? `<button class="secondary-btn" data-act="retry">${found(p) ? 'Make a note' : 'Try again'}</button>` : ''}
         ${p.kind === 'audio' ? '<button class="ghost-btn" data-act="play-pending">▶ Play recording</button>' : ''}
         ${p.status === 'failed' ? '<button class="ghost-btn danger" data-act="drop-pending">Delete</button>' : ''}
       </div><div data-player="${escapeHtml(p.id)}"></div></div>`).join('');
