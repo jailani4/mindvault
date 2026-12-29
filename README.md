@@ -1,17 +1,27 @@
-# MindVault V1
+# MindVault
 
-A simple, installable mobile-first web app (PWA) for **Samsung Galaxy Z Fold 7** and **laptops** that turns voice notes, meeting recordings, screenshots, and pasted chats/emails into **always-current, categorized memory**.
+A private memory app for phone and laptop. Speak, paste or upload, and it sorts the news into topics. Each topic shows the latest news first and keeps older news below it.
 
-## Features
-- **Flexible Office & Personal Spaces** (plus a `To Sort` inbox) — add, rename, remove, or edit AI category keywords anytime in **Edit**.
-- **Voice Thoughts & Meeting Summaries** — one-tap recording with local playback stored in IndexedDB.
-- **Screenshot, Audio & File Upload** — upload WhatsApp screenshots, PDFs, `.txt` / `.md` notes, or recorded audio files.
-- **Context-Aware Chronological Versioning** — compares the actual **event date** and status progression of new vs old info. Uploading an **older screenshot** later will **never overwrite** a newer approved update; it tucks the older item cleanly into **History**.
-- **Ask My Memory** — answers from **Current** versions only by default (or compares Current vs Older when you ask about history/changes).
-- **Free Backup & Portability** — export/import `.json` backups (store in your own Google Drive for free sync across Fold 7, home laptop, and office laptop) or export a `.md` brief.
+## How it decides what is latest
+The app orders news by the day it is from, never by the day it was uploaded:
+1. the date you typed, or "it is new today"
+2. a clear date in the text, picture or recording
+3. the day of a live recording
+4. the date in the file name (`Screenshot_20261210...`, `IMG-20261210-WA0003`)
+5. a guess, which you are asked to check
 
-## Deploy Free on GitHub Pages
-1. Push this folder to a new GitHub repository.
-2. In GitHub: **Settings → Pages → Source: Deploy from branch (`main` / `/ (root)`)**.
-3. Open the published HTTPS URL on your **Samsung Fold 7** (Chrome or Samsung Internet) → tap **Add to Home screen**.
-4. Open **Settings** inside MindVault and paste your free [Google AI Studio API key](https://aistudio.google.com/apikey).
+News without a date never replaces dated news. A future date (a deadline or expiry) is never taken as the date of the news. The rules are in `core.js`.
+
+## Where the data is
+- On the device: notes in the browser, recordings and original files in the browser's file store.
+- With sync on: the text of the notes in the owner's own Firebase project, readable by the owner's Google account only (`firestore.rules`). Recordings are not synced.
+- This repository holds only the empty app.
+
+## Turn on sync
+1. Create a Firebase project (free Spark plan), turn on Google sign-in and Firestore.
+2. Paste `firestore.rules` in the console with the owner's email address.
+3. Add the site's address under Authentication, Settings, Authorized domains.
+4. Put the web app config in `firebase-config.js`.
+
+`sync.js` is built from `src/sync.js`:
+`npx esbuild src/sync.js --bundle --minify --format=iife --target=es2020 --define:MV_TEST=false --outfile=sync.js`

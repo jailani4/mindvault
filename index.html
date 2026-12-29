@@ -36,12 +36,12 @@
       </form>
 
       <p id="lock-error" class="lock-error hidden"></p>
-      <p class="lock-foot">Data stays strictly inside this device's browser.</p>
+      <p class="lock-foot">Only you can open your notes.</p>
     </div>
   </div>
 
   <!-- Header -->
-  <header class="app-header" id="app-header">
+  <header class="app-header hidden" id="app-header">
     <div class="header-inner">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">M</div>
@@ -49,7 +49,7 @@
           <h1 class="brand-title">MindVault</h1>
           <div class="brand-status">
             <span id="ai-status-dot" class="status-dot"></span>
-            <span id="ai-status-text">Local Mode (Add free Gemini key in Settings)</span>
+            <span id="ai-status-text"></span>
           </div>
         </div>
       </div>
@@ -67,15 +67,15 @@
       </nav>
 
       <div class="header-actions">
-        <button class="icon-btn hidden" id="lock-now-btn" title="Lock MindVault now">
+        <button class="icon-btn hidden" id="lock-now-btn" title="Lock MindVault now" aria-label="Lock now">
           <span aria-hidden="true">🔒</span>
           <span class="btn-label">Lock</span>
         </button>
-        <button class="icon-btn" id="theme-toggle-btn" title="Switch light/dark theme">
-          <span aria-hidden="true" id="theme-icon">☾</span>
-          <span class="btn-label">Theme</span>
+        <button class="icon-btn" id="text-size-btn" title="Change text size" aria-label="Change text size">
+          <span aria-hidden="true">Aa</span>
+          <span class="btn-label">Text size</span>
         </button>
-        <button class="icon-btn" id="settings-btn" title="AI Key, Backup &amp; Sync">
+        <button class="icon-btn" id="settings-btn" title="Settings" aria-label="Settings">
           <span aria-hidden="true">⚙</span>
           <span class="btn-label">Settings</span>
         </button>
@@ -84,7 +84,7 @@
   </header>
 
   <!-- Main Workspace -->
-  <div class="app-shell" id="app-shell">
+  <div class="app-shell hidden" id="app-shell">
     <!-- Sidebar: Capture & Flexible Categories -->
     <aside class="sidebar">
       <section class="panel" aria-label="Capture Voice or Files">
@@ -101,7 +101,7 @@
           <span id="record-label">Tap to Record Thought</span>
         </button>
         <p class="capture-hint" id="capture-hint">
-          Splits multiple thoughts &amp; detects newest vs older updates.
+          Say one thought or many. Each goes to its own topic.
         </p>
 
         <div id="consent-note" class="consent-note hidden">
@@ -116,6 +116,7 @@
             id="file-input"
             class="hidden"
             accept="image/*,audio/*,.pdf,.txt,.md,.csv,.json"
+            multiple
           />
         </div>
       </section>
@@ -136,7 +137,7 @@
           type="text"
           id="ask-input"
           class="ask-input"
-          placeholder="Ask My Memory (e.g. What is the latest renewal quote or launch date?)"
+          placeholder="Ask my memory" aria-label="Ask my memory"
         />
         <button class="primary-btn" id="ask-btn">Ask</button>
       </div>
@@ -150,20 +151,26 @@
       </div>
 
       <div id="status-banner" class="banner info hidden">
-        <span id="status-banner-text"></span>
-        <button class="ghost-btn" id="status-banner-close">Dismiss</button>
+        <span id="status-banner-text" role="status"></span>
+        <span class="banner-btns">
+          <button class="ghost-btn strong hidden" id="status-banner-action"></button>
+          <button class="ghost-btn" id="status-banner-close">Close</button>
+        </span>
       </div>
+
+      <div id="waiting-list" class="waiting-list hidden"></div>
+      <div id="check-bar" class="banner warn hidden"></div>
 
       <div class="brief-bar">
         <div>
           <h2 class="brief-title" id="brief-title">Office • All Topics</h2>
-          <p class="brief-sub" id="brief-sub">Showing only latest active versions. Older updates stay safely inside History.</p>
+          <button class="text-link" id="copy-list-btn">Copy this list for Claude</button>
         </div>
         <input
           type="search"
           id="filter-input"
           class="filter-input"
-          placeholder="Filter topics..."
+          placeholder="Filter topics" aria-label="Filter topics"
         />
       </div>
 
@@ -192,9 +199,14 @@
       </div>
 
       <div class="field">
-        <label for="paste-date">Optional Event Date (leave blank to auto-detect from text)</label>
-        <input type="date" id="paste-date" />
-        <p class="field-help">If you paste an older message from last week, MindVault compares its actual date against your Current card so it won't overwrite newer news.</p>
+        <label for="paste-when">When is this from?</label>
+        <select id="paste-when">
+          <option value="auto">Find the date in the text</option>
+          <option value="today">It is new today</option>
+          <option value="date">I will give the date</option>
+          <option value="old">It is old, I don't know the date</option>
+        </select>
+        <input type="date" id="paste-date" class="hidden" aria-label="Date of this news" />
       </div>
 
       <div class="field">
@@ -204,7 +216,7 @@
 
       <div class="modal-foot">
         <button class="secondary-btn" data-close="paste-modal">Cancel</button>
-        <button class="primary-btn" id="paste-submit-btn">Analyze &amp; Organize</button>
+        <button class="primary-btn" id="paste-submit-btn">Save and sort</button>
       </div>
     </div>
   </div>
@@ -243,17 +255,17 @@
   <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
     <div class="modal-card">
       <div class="modal-head">
-        <h3 class="modal-title" id="settings-modal-title">Settings, AI Key &amp; Backup</h3>
+        <h3 class="modal-title" id="settings-modal-title">Settings</h3>
         <button class="ghost-btn" data-close="settings-modal">Close</button>
       </div>
 
       <div class="field">
-        <label for="gemini-key-input">Free Google AI Studio (Gemini) API Key</label>
+        <label for="gemini-key-input">Google AI Studio (Gemini) key</label>
         <input type="password" id="gemini-key-input" placeholder="AIza..." autocomplete="off" />
         <p class="field-help">
           Stored only inside this browser. Get a free key at
           <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">aistudio.google.com/apikey</a>.
-          Powers voice transcription, screenshot reading, smart newest-vs-oldest context matching, and Ask My Memory.
+          You can use the same key on every device.
         </p>
       </div>
 
@@ -272,21 +284,43 @@
         </div>
       </div>
 
-      <div class="field" style="padding-top:8px;border-top:1px solid var(--border);">
-        <label>Free Cross-Device Backup (Fold 7 + Home + Office Laptops)</label>
-        <p class="field-help">
-          Export your full memory as one JSON file and keep it in your Google Drive (or import it on any laptop). Zero subscription, 100% private.
-        </p>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px;">
-          <button class="secondary-btn" id="export-json-btn">Export Backup (.json)</button>
-          <button class="secondary-btn" id="import-json-trigger-btn">Import Backup (.json)</button>
-          <button class="secondary-btn" id="export-md-btn">Export Brief (.md)</button>
+      <div class="field section">
+        <h4>Sync between your devices</h4>
+        <p class="field-help" id="sync-help"></p>
+        <div class="btn-row">
+          <button class="primary-btn hidden" id="sync-signin-btn">Sign in with Google</button>
+          <button class="secondary-btn hidden" id="sync-signout-btn">Sign out</button>
+        </div>
+      </div>
+
+      <div class="field section">
+        <h4>Text size and colours</h4>
+        <div class="field-row">
+          <select id="text-size-select" aria-label="Text size">
+            <option value="1">Normal text</option>
+            <option value="2">Large text</option>
+            <option value="3">Extra large text</option>
+          </select>
+          <select id="theme-select" aria-label="Colours">
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field section">
+        <h4>Backup</h4>
+        <p class="field-help">Import adds notes to what is already here. It never removes any.</p>
+        <div class="btn-row">
+          <button class="secondary-btn" id="export-json-btn">Export backup</button>
+          <button class="secondary-btn" id="import-json-trigger-btn">Import backup</button>
+          <button class="secondary-btn" id="export-md-btn">Export as text (.md)</button>
           <input type="file" id="import-json-input" class="hidden" accept=".json" />
         </div>
       </div>
 
-      <div class="field" style="padding-top:8px;border-top:1px solid var(--border);">
-        <label>App Lock (Fingerprint / PIN / Password)</label>
+      <div class="field section">
+        <h4>App lock (fingerprint, PIN or password)</h4>
         <p class="field-help" id="lock-status-label">
           Currently unlocked (no PIN set). Set a PIN or password to protect MindVault on this device — on your Fold 7 you can also enable Fingerprint unlock.
         </p>
@@ -302,11 +336,11 @@
           <input type="checkbox" id="autolock-checkbox" style="accent-color:var(--accent);" />
           <span>Auto-lock after 5 minutes away from this tab</span>
         </label>
-        <p class="field-help">Stored only on this device as a salted hash. Keep a JSON backup in your Google Drive in case you ever forget your PIN.</p>
+        <p class="field-help">The lock hides the screen on this device. It does not encrypt the notes, so keep your phone and laptop login on too.</p>
       </div>
 
-      <div class="field" style="padding-top:8px;border-top:1px solid var(--border);">
-        <label>Sample Starter Cards</label>
+      <div class="field section">
+        <h4>Sample cards</h4>
         <p class="field-help">Remove the example cards once you start adding your own real Office and Personal notes.</p>
         <button class="ghost-btn danger" id="clear-samples-btn" style="width:fit-content;padding:6px 10px;border:1px solid var(--border);">
           Remove Sample Cards Only
@@ -320,6 +354,20 @@
     </div>
   </div>
 
+  <!-- Modal: full text of a note -->
+  <div id="text-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="text-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 class="modal-title" id="text-modal-title">Full text</h3>
+        <button class="ghost-btn" data-close="text-modal">Close</button>
+      </div>
+      <div id="text-modal-body" class="full-text"></div>
+    </div>
+  </div>
+
+  <script src="./core.js"></script>
+  <script src="./firebase-config.js"></script>
+  <script src="./sync.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>
