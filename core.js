@@ -188,12 +188,34 @@
     return out;
   }
 
+  /* The first version sometimes put real notes inside a sample card with a similar subject.
+     Take the real notes out into a normal topic, so they sync and are never removed with the samples. */
+  const SAMPLE_LINES = ['Selected Vendor B over Vendor A due to faster support SLA', 'Send signed PO to Vendor B', 'Update licence expiry reminder',
+    'Send first campaign test batch internally before client release', 'Test mobile form link', 'Share preview with team lead', 'Complete networking lab review'];
+  function rescueSamples(topics) {
+    const out = [];
+    topics.forEach((t) => {
+      if (!t.isSample) { out.push(t); return; }
+      const real = Object.values(t.entries || {}).filter((e) => e && !e.deleted && !/^Sample:/.test(e.summary || ''));
+      if (real.length) {
+        const entries = {};
+        real.forEach((e) => {
+          entries[e.id] = { ...e, decisions: (e.decisions || []).filter((d) => !SAMPLE_LINES.includes(d)), actions: (e.actions || []).filter((a) => !SAMPLE_LINES.includes(a.text)) };
+        });
+        const pin = entries[t.pinnedEntryId] ? { pinnedEntryId: t.pinnedEntryId, pinnedAt: t.pinnedAt } : { pinnedEntryId: null, pinnedAt: null };
+        out.push({ id: `topic_r_${hash(real.map((e) => e.id).sort().join('|'))}`, space: t.space, categoryId: t.categoryId, title: t.title, createdAt: t.createdAt, updatedAt: t.updatedAt || 1, deletedAt: t.deletedAt || null, ...pin, entries });
+      }
+      if (real.length < Object.values(t.entries || {}).length || !real.length) out.push({ ...t, entries: Object.fromEntries(Object.entries(t.entries || {}).filter(([, e]) => /^Sample:/.test(e.summary || ''))) });
+    });
+    return out;
+  }
+
   function toTopicList(parsedTopics) {
     return (Array.isArray(parsedTopics) ? parsedTopics : []).filter((t) => t && t.id).map((t) => (t.entries ? t : convertOldTopic(t)));
   }
 
   return {
     uid, clock, localDay, validDay, dateFromFileName, resolveDate, statusRank, compareNewest, ranked, latest, older, alive,
-    normTitle, stable, pickNewer, metaOf, mergeTopic, diffTopic, convertOldTopic, toTopicList
+    normTitle, stable, pickNewer, metaOf, mergeTopic, diffTopic, convertOldTopic, rescueSamples, toTopicList
   };
 });

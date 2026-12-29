@@ -84,15 +84,30 @@
       if (old) s.categories.updatedAt = C.stable({ o: src.categories.office, p: src.categories.personal }) === C.stable({ o: DEFAULT_CATEGORIES.office, p: DEFAULT_CATEGORIES.personal }) ? 0 : Date.now();
     }
     s.justUpgraded = Boolean(old);
+    s.resetAt = src.resetAt || 0;
+    s.topics = C.rescueSamples(s.topics);
+    // One second look at what the first version saved: anything not carried over yet is added now.
+    if (!src.checkedV1) {
+      const first = readJson(KEY_V1);
+      if (first && Array.isArray(first.topics)) {
+        const have = new Set(s.topics.map((t) => t.id));
+        C.rescueSamples(C.toTopicList(first.topics)).forEach((t) => { if (!t.isSample && !have.has(t.id)) s.topics.push(t); });
+      }
+    }
+    s.checkedV1 = true;
+    s.topics = dropSamples(s.topics);
     return s;
   }
+
+  // Samples are only for an empty app. They go away with the first real note, so every device shows the same number.
+  function dropSamples(topics) { return topics.some((t) => !t.isSample && !t.deletedAt) ? topics.filter((t) => !t.isSample) : topics; }
 
   let state = loadState();
   const ui = {
     space: 'office', categoryId: 'all', filter: '', mode: 'thought', open: {}, dateEdit: null, onlyCheck: false,
     recorder: null, chunks: [], recordStart: 0, timerId: null, wake: null, busy: false
   };
-  const cloud = { api: null, user: null, status: 'off', ready: false, topics: new Map(), categories: null };
+  const cloud = { api: null, user: null, status: 'off', ready: false, resetKnown: false, topics: new Map(), categories: null, files: null, sending: new Set() };
 
   function saveState({ push = true } = {}) {
     try {
@@ -166,6 +181,13 @@
     document.documentElement.setAttribute('data-text', String(state.settings.textSize || 1));
   }
 
+  function filesHelp() {
+    if (!cloud.files) return '';
+    const used = [...cloud.files.values()].reduce((n, f) => n + (f.size || 0), 0) / 1048576;
+    const left = filesToSend().length;
+    return `Recordings and pictures use ${used < 10 ? used.toFixed(1) : Math.round(used)} MB of the free 1,000 MB.${left ? ` ${left} still to send from this device.` : ''}`;
+  }
+
   const SYNC_TEXT = {
     off: 'Notes on this device only', signedout: 'Not signed in, not syncing', connecting: 'Connecting...',
     sending: 'Saving...', synced: 'Synced', offline: 'Offline, will sync later', error: 'Sync problem, see Settings'
@@ -173,13 +195,15 @@
   function updateStatus() {
     const hasKey = Boolean((state.settings.geminiApiKey || '').trim());
     $('ai-status-dot').classList.toggle('connected', hasKey && ['synced', 'sending', 'off'].includes(cloud.status));
-    $('ai-status-text').textContent = `${SYNC_TEXT[cloud.status]}${hasKey ? '' : ' · AI key missing'}`;
+    const left = cloud.status === 'synced' ? filesToSend().length : 0;
+    $('ai-status-text').textContent = `${left ? `Sending ${left} ${left === 1 ? 'file' : 'files'}...` : SYNC_TEXT[cloud.status]}${hasKey ? '' : ' · AI key missing'}`;
     const help = {
       off: 'Sync is not set up yet. Notes stay on this device.',
       signedout: 'Sign in with the same Google account on every device. Your notes then appear on all of them.',
       error: `Sync stopped: ${cloud.error || 'unknown reason'}`
     };
-    $('sync-help').textContent = help[cloud.status] || `Signed in as ${cloud.user ? cloud.user.email : ''}. ${SYNC_TEXT[cloud.status]}. Recordings stay on the device that recorded them.`;
+    $('sync-help').textContent = help[cloud.status] || `Signed in as ${cloud.user ? cloud.user.email : ''}. ${SYNC_TEXT[cloud.status]}. ${filesHelp()}`;
+    $('samples-section').classList.toggle('hidden', !state.topics.some((t) => t.isSample));
     $('sync-signin-btn').classList.toggle('hidden', !cloud.api || Boolean(cloud.user));
     $('sync-signout-btn').classList.toggle('hidden', !cloud.user);
   }
@@ -347,6 +371,7 @@
     const isNew = !topic;
     const before = topic ? C.latest(topic) : null;
     if (!topic) {
+      state.topics = state.topics.filter((t) => !t.isSample);
       topic = touch({ id: C.uid('topic'), space, categoryId, title, createdAt: p.capturedAt, deletedAt: null, pinnedEntryId: null, pinnedAt: null, entries: {} });
       state.topics.unshift(topic);
     }
@@ -395,7 +420,7 @@
     const capturedDay = C.localDay(p.capturedAt);
     return `You sort notes for one person's private memory app.
 Today is ${C.localDay()}. This input was captured on ${capturedDay}. Input type: ${p.label}${p.live ? ' (spoken live by the person on that day)' : ''}.
-Languages: ${state.settings.language}. Write the output in English.
+Languages: ${state.settings.language}. Write the output in English.${p.caption ? `\nThe person added this text with it: ${JSON.stringify(p.caption)}` : ''}
 ${p.when === 'old' ? 'The person says this is OLD information.' : ''}
 ${p.mode === 'meeting' ? 'This is a meeting: return ONE item. The summary may be up to 8 sentences and must cover every point that matters.' : 'Return one item for each separate subject. Do not mix different subjects in one item.'}
 
@@ -412,6 +437,10 @@ DATES. The app orders news by date, so never invent one:
 - dateConfidence "guess": worked out indirectly. "none": no date to see, then newsDate is null.
 - newsTime = HH:MM in 24 hours only if a time is shown for that message, else null.
 - If the content has news about one subject from several days (a chat, an email thread, a list), return a separate item for each day that changed something, with the same title and its own newsDate.
+
+WRITING STYLE:
+- Write the summary as the person's own short note: start with the fact. Never write "the speaker", "the user" or "this note says". Example: "Bought a LinkedIn subscription for the job search. Want to use it to its full potential."
+- If somebody else is talking or writing (a WhatsApp voice message, an email), say who, if the name is shown.
 
 TOPICS:
 - If the subject is the same as an existing topic, set existingTopicId. A shared vendor or person is not enough: it must be the same matter.
@@ -632,24 +661,132 @@ Return only JSON:
     if (lost.length) { saveState({ push: false }); render(); }
   }
 
-  async function addFiles(files) {
+  const TYPES = { opus: 'audio/ogg', ogg: 'audio/ogg', oga: 'audio/ogg', m4a: 'audio/mp4', mp3: 'audio/mpeg', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', webm: 'audio/webm', pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', heic: 'image/heic' };
+  function fileKind(f) {
+    const ext = (f.name || '').split('.').pop().toLowerCase();
+    if (/^(txt|md|csv|json)$/.test(ext) || /^text\//.test(f.type)) return 'text/plain';
+    // WhatsApp voice messages arrive as .opus, sometimes with an unusual type or none.
+    const byName = TYPES[ext];
+    const given = (f.type || '').split(';')[0];
+    return byName && !/^image\//.test(given) ? byName : given === 'audio/opus' ? 'audio/ogg' : given || byName || '';
+  }
+  function fileLabel(name, mime) {
+    if (/^PTT-\d{8}-WA/i.test(name) || /^WhatsApp (Audio|Ptt)/i.test(name)) return 'WhatsApp voice message';
+    if (/^IMG-\d{8}-WA/i.test(name) || /^WhatsApp Image/i.test(name)) return 'WhatsApp picture';
+    if (/^WhatsApp Chat/i.test(name)) return name.replace(/\.txt$/i, '');
+    return `${mime.startsWith('image/') ? 'Picture' : mime.startsWith('audio/') ? 'Audio' : 'Document'}: ${name}`;
+  }
+
+  async function addFiles(files, { caption = '' } = {}) {
     for (const f of files) {
       const name = f.name || 'file';
-      const base = { fileNameDate: C.dateFromFileName(name), fileModifiedDate: f.lastModified ? C.localDay(f.lastModified) : null };
-      if (/\.(txt|md|csv|json)$/i.test(name)) { enqueue({ kind: 'text', text: (await f.text()).slice(0, 300000), label: `File: ${name}`, ...base }); continue; }
-      const mime = f.type || (/\.pdf$/i.test(name) ? 'application/pdf' : '');
+      const mime = fileKind(f);
+      const base = { fileNameDate: C.dateFromFileName(name), fileModifiedDate: f.lastModified ? C.localDay(f.lastModified) : null, caption };
+      if (mime === 'text/plain') { enqueue({ kind: 'text', text: (await f.text()).slice(0, 300000), label: /^WhatsApp Chat/i.test(name) ? fileLabel(name, mime) : `File: ${name}`, ...base }); continue; }
       if (!/^(image|audio)\/|^application\/pdf$/.test(mime)) { showBanner(`${name}: this file type cannot be read. Use a picture, PDF, audio or text file.`, 'warn'); continue; }
       const id = C.uid(mime.startsWith('audio/') ? 'aud' : 'doc');
       try { await putFile('clips', id, new Blob([f], { type: mime })); } catch (e) { showBanner(`${name} could not be saved on this device: ${e.message}`, 'warn'); continue; }
-      enqueue({ kind: mime.startsWith('audio/') ? 'audio' : 'file', fileId: id, mime, label: `${mime.startsWith('image/') ? 'Picture' : mime.startsWith('audio/') ? 'Audio' : 'Document'}: ${name}`, ...base });
+      enqueue({ kind: mime.startsWith('audio/') ? 'audio' : 'file', fileId: id, mime, label: fileLabel(name, mime), ...base });
+    }
+    navigator.storage?.persist?.().catch(() => {});
+    runQueue();
+  }
+
+  // Things sent here with the phone's Share button. The service worker keeps them until this picks them up.
+  async function collectShared() {
+    if (location.search.includes('shared=')) {
+      if (location.search.includes('shared=failed')) showBanner('The shared item did not arrive. Please share it again.', 'warn');
+      history.replaceState(null, '', location.pathname);
+    }
+    if (!('caches' in window)) return;
+    const box = await caches.open('mindvault-shared').catch(() => null);
+    for (const req of box ? await box.keys() : []) {
+      const res = await box.match(req);
+      await box.delete(req);
+      if (!res) continue;
+      const info = JSON.parse(decodeURIComponent(res.headers.get('x-info') || '%7B%7D'));
+      if (info.text) { enqueue({ kind: 'text', text: (await res.text()).slice(0, 300000), label: 'Shared text' }); continue; }
+      const blob = await res.blob();
+      await addFiles([new File([blob], info.name || 'file', { type: info.type || blob.type, lastModified: info.modified || Date.now() })], { caption: info.caption || '' });
     }
     runQueue();
   }
 
+  // ---- Recordings and pictures on every device ----
+  async function localOrCloudFile(id) {
+    const here = await getFile('clips', id).catch(() => null);
+    if (here || !cloud.api || !cloud.user) return here;
+    const blob = await cloud.api.getFile(id).catch(() => null);
+    if (blob) await putFile('clips', id, blob).catch(() => {});
+    return blob;
+  }
+  const notHere = () => (!navigator.onLine ? 'You are offline. This file is on another device, so it opens when you are online.' : 'This file has not arrived yet. Open MindVault on the device where you added it, and wait until it says Synced.');
+
+  function usedFileIds() {
+    const ids = new Set();
+    state.topics.filter((t) => !t.isSample && C.alive(t)).forEach((t) => C.ranked(t).forEach((e) => { if (e.audioClipId) ids.add(e.audioClipId); if (e.fileId) ids.add(e.fileId); }));
+    return ids;
+  }
+  const localFiles = new Set();
+  function filesToSend() { return cloud.files ? [...usedFileIds()].filter((id) => localFiles.has(id) && !cloud.files.has(id)) : []; }
+
+  // A smaller copy of big pictures goes to the cloud. The original stays on the device that took it.
+  async function lighter(blob) {
+    if (!/^image\/(jpeg|png|webp)$/.test(blob.type) || blob.size < 900 * 1024) return blob;
+    try {
+      const bmp = await createImageBitmap(blob);
+      const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+      const cv = Object.assign(document.createElement('canvas'), { width: Math.round(bmp.width * k), height: Math.round(bmp.height * k) });
+      cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+      const small = await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', 0.85));
+      return small && small.size < blob.size ? small : blob;
+    } catch { return blob; }
+  }
+
+  let filesBusy = false;
+  async function sendFiles() {
+    if (filesBusy || !cloud.user || !cloud.ready || !cloud.resetKnown || !cloud.files) return;
+    filesBusy = true;
+    try {
+      (await fileKeys('clips').catch(() => [])).forEach((k) => localFiles.add(k));
+      let id;
+      while ((id = filesToSend().find((x) => !cloud.sending.has(x)))) {
+        cloud.sending.add(id);
+        const blob = await getFile('clips', id).catch(() => null);
+        if (!blob) { localFiles.delete(id); continue; }
+        updateStatus();
+        const out = await lighter(blob);
+        await cloud.api.sendFile(id, out, out.type || blob.type);
+        cloud.files?.set(id, { id, size: out.size, parts: 1 });
+      }
+    } catch (e) { cloud.sending.clear(); syncError(e); }
+    filesBusy = false;
+    updateStatus();
+  }
+
+  // Files of topics deleted more than 7 days ago are removed for good, here and in the cloud.
+  async function cleanDeleted() {
+    const limit = new Date(Date.now() - 7 * 864e5).toISOString();
+    const used = usedFileIds();
+    const usedEntries = new Set(state.topics.filter(C.alive).flatMap((t) => C.ranked(t).map((e) => e.id)));
+    for (const t of state.topics.filter((x) => x.deletedAt && x.deletedAt < limit)) {
+      for (const e of Object.values(t.entries)) {
+        for (const id of [e.audioClipId, e.fileId]) {
+          if (!id || used.has(id)) continue;
+          await delFile('clips', id).catch(() => {});
+          if (cloud.files?.has(id)) { const info = cloud.files.get(id); cloud.files.delete(id); await cloud.api.deleteFile(info).catch(() => {}); }
+        }
+        if (e.hasText && !usedEntries.has(e.id) && await getFile('texts', e.id).catch(() => null)) { await delFile('texts', e.id).catch(() => {}); await cloud.api.deleteOriginal(e.id).catch(() => {}); }
+      }
+    }
+  }
+
   async function play(fileId, slotId) {
     const slot = document.querySelector(`[data-player="${CSS.escape(slotId)}"]`);
-    const blob = await getFile('clips', fileId).catch(() => null);
-    if (!blob) { showBanner('This recording is on the device where you recorded it.', 'warn'); return; }
+    if (slot) slot.textContent = 'Loading...';
+    const blob = await localOrCloudFile(fileId);
+    if (slot) slot.textContent = '';
+    if (!blob) { showBanner(notHere(), 'warn'); return; }
     if (!slot) return;
     slot.innerHTML = '';
     const a = Object.assign(document.createElement('audio'), { controls: true, autoplay: true, className: 'audio-mini', src: URL.createObjectURL(blob) });
@@ -664,25 +801,31 @@ Return only JSON:
     let text = (await getFile('texts', e.id).catch(() => null))?.text || null;
     if (!text && e.hasText && cloud.api) text = await cloud.api.getOriginal(e.id).catch(() => null);
     body.textContent = '';
-    const blob = e.fileId ? await getFile('clips', e.fileId).catch(() => null) : null;
+    const blob = e.fileId ? await localOrCloudFile(e.fileId) : null;
     if (blob) {
       const url = URL.createObjectURL(blob);
       if (blob.type.startsWith('image/')) body.appendChild(Object.assign(document.createElement('img'), { src: url, alt: e.source || 'Original picture' }));
       else body.appendChild(Object.assign(document.createElement('a'), { href: url, target: '_blank', rel: 'noopener', textContent: 'Open the document' }));
-    } else if (e.fileId) body.appendChild(Object.assign(document.createElement('p'), { textContent: 'The original file is on the device where you added it.' }));
+    } else if (e.fileId) body.appendChild(Object.assign(document.createElement('p'), { textContent: notHere() }));
     if (text) body.appendChild(Object.assign(document.createElement('div'), { textContent: text }));
     if (!body.childNodes.length) body.textContent = 'No full text was kept for this note.';
   }
 
   // ---- Sync ----
+  function syncError(e) {
+    cloud.status = 'error';
+    cloud.error = e.code === 'permission-denied' ? 'this Google account is not allowed. Sign in with the owner account.'
+      : e.code === 'resource-exhausted' ? 'the free Google limit for today is reached. It continues by itself tomorrow. Nothing is lost.' : e.message;
+    updateStatus();
+  }
   function startSync() {
     if (!window.MINDVAULT_FIREBASE || !window.MVSync) { cloud.status = 'off'; return; }
     cloud.status = 'connecting';
     cloud.api = window.MVSync.start(window.MINDVAULT_FIREBASE, {
       status: (s) => { if (cloud.user && cloud.status !== 'error') { cloud.status = s; updateStatus(); } },
-      error: (e) => { cloud.status = 'error'; cloud.error = e.code === 'permission-denied' ? 'this Google account is not allowed. Sign in with the owner account.' : e.message; updateStatus(); },
+      error: syncError,
       user: (u) => {
-        cloud.user = u; cloud.ready = false; cloud.error = null; cloud.topics.clear(); cloud.categories = null;
+        cloud.user = u; cloud.ready = false; cloud.resetKnown = false; cloud.error = null; cloud.topics.clear(); cloud.categories = null; cloud.files = null; cloud.sending.clear();
         cloud.status = u ? 'connecting' : 'signedout'; updateStatus();
         if (!u) return;
         $('settings-modal').classList.add('hidden');
@@ -690,16 +833,25 @@ Return only JSON:
       topics: (list, ready) => {
         let changed = false;
         list.forEach((r) => {
-          if (!r || !r.id) return;
+          if (!r || !r.id || (r.updatedAt || 0) <= (state.resetAt || 0)) return;
           r.entries = r.entries || {};
           cloud.topics.set(r.id, r);
           const i = state.topics.findIndex((t) => t.id === r.id);
           const merged = i < 0 ? clone(r) : C.mergeTopic(state.topics[i], r);
           if (i < 0) { state.topics.push(merged); changed = true; } else if (C.stable(merged) !== C.stable(state.topics[i])) { state.topics[i] = merged; changed = true; }
         });
-        if (changed) { saveState({ push: false }); if (!document.activeElement?.closest?.('.date-check')) render(); }
-        if (ready && !cloud.ready) { cloud.ready = true; sendWaitingTexts(); }
+        if (changed) { state.topics = dropSamples(state.topics); saveState({ push: false }); if (!document.activeElement?.closest?.('.date-check')) render(); }
+        if (ready && !cloud.ready) { cloud.ready = true; sendWaitingTexts(); setTimeout(cleanDeleted, 8000); }
         if (cloud.ready) schedulePush();
+      },
+      reset: (at, known) => {
+        if (at > (state.resetAt || 0)) applyReset(at);
+        if (known) { cloud.resetKnown = true; schedulePush(); }
+      },
+      files: (list, ready) => {
+        if (!ready && !list.length) return;
+        cloud.files = new Map(list.map((f) => [f.id, f]));
+        updateStatus(); sendFiles();
       },
       categories: (c, ready) => {
         if (c && (c.updatedAt || 0) > (state.categories.updatedAt || 0)) { state.categories = c; saveState({ push: false }); render(); }
@@ -713,10 +865,10 @@ Return only JSON:
   function schedulePush() {
     if (!cloud.api || !cloud.user) return;
     clearTimeout(pushTimer);
-    pushTimer = setTimeout(pushAll, 250);
+    pushTimer = setTimeout(() => { pushAll(); sendFiles(); }, 250);
   }
   function pushAll() {
-    if (!cloud.user || !cloud.ready) return;
+    if (!cloud.user || !cloud.ready || !cloud.resetKnown) return;
     state.topics.filter((t) => !t.isSample).forEach((t) => {
       const patch = C.diffTopic(t, cloud.topics.get(t.id));
       if (!patch) return;
@@ -728,6 +880,47 @@ Return only JSON:
       cloud.api.sendCategories(state.categories);
     }
   }
+  // ---- Start fresh: every note goes, on all devices ----
+  async function applyReset(at) {
+    const old = (t) => t.isSample || (t.updatedAt || 0) <= at;
+    const gone = state.topics.filter(old);
+    state.topics = state.topics.filter((t) => !old(t));
+    const goneItems = state.pending.filter((p) => Date.parse(p.capturedAt) <= at && p.status !== 'working');
+    state.pending = state.pending.filter((p) => !goneItems.includes(p));
+    state.resetAt = at;
+    [...cloud.topics.entries()].forEach(([id, t]) => { if ((t.updatedAt || 0) <= at) cloud.topics.delete(id); });
+    try { localStorage.removeItem(KEY_V1); } catch { /* nothing to remove */ }
+    saveState({ push: false }); render();
+    const keep = usedFileIds(); state.pending.forEach((p) => keep.add(p.fileId));
+    for (const t of gone) for (const e of Object.values(t.entries || {})) await delFile('texts', e.id).catch(() => {});
+    for (const k of await fileKeys('clips').catch(() => [])) if (!keep.has(k)) { localFiles.delete(k); await delFile('clips', k).catch(() => {}); }
+  }
+  async function startFresh() {
+    if ($('fresh-word').value.trim().toUpperCase() !== 'DELETE') { $('fresh-word').focus(); showFresh('Type the word DELETE first.'); return; }
+    if (ui.recorder || ui.busy) { showFresh('Wait until the recording or reading is finished.'); return; }
+    if (cloud.user && (!navigator.onLine || !cloud.ready || !cloud.resetKnown)) { showFresh('Connect to the internet and wait until it says Synced, so all devices are cleared.'); return; }
+    exportBackup();
+    const at = Date.now();
+    const ids = [...cloud.topics.keys()];
+    const texts = state.topics.flatMap((t) => Object.values(t.entries || {}).filter((e) => e.hasText).map((e) => e.id));
+    const files = [...(cloud.files || new Map()).values()];
+    $('fresh-word').value = ''; $('settings-modal').classList.add('hidden');
+    try {
+      if (cloud.user) await cloud.api.sendReset(at);
+      await applyReset(at);
+      showBanner('Deleting everything...', 'info');
+      if (cloud.user) {
+        for (const f of files) await cloud.api.deleteFile(f);
+        for (const id of texts) await cloud.api.deleteOriginal(id);
+        for (const id of ids) await cloud.api.deleteTopic(id);
+        cloud.files = new Map(); cloud.sending.clear();
+      }
+      showBanner(`All notes are deleted${cloud.user ? ' on all your devices' : ''}. A backup of the text is in your Downloads.`, 'ok');
+    } catch (e) { showBanner(`Not everything could be deleted: ${e.message}`, 'warn'); }
+    render();
+  }
+  function showFresh(text) { showBanner(text, 'warn'); $('fresh-word').placeholder = text; }
+
   async function sendWaitingTexts() {
     for (const k of await fileKeys('texts').catch(() => [])) {
       const v = await getFile('texts', k).catch(() => null);
@@ -757,8 +950,11 @@ Return only JSON:
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   }
+  function exportBackup() { download(`mindvault-backup-${C.localDay()}.json`, JSON.stringify({ v: 2, categories: state.categories, topics: state.topics.filter((t) => !t.isSample), exportedAt: new Date().toISOString() }, null, 2), 'application/json'); }
   function importBackup(parsed) {
-    const list = C.toTopicList(parsed.topics).filter((t) => !t.isSample);
+    const list = C.rescueSamples(C.toTopicList(parsed.topics)).filter((t) => !t.isSample);
+    // After "Start fresh", a backup brought back on purpose must count as new, or the other devices would ignore it.
+    list.forEach((t) => { if ((t.updatedAt || 0) <= (state.resetAt || 0)) t.updatedAt = Date.now(); });
     let added = 0;
     list.forEach((t) => {
       const i = state.topics.findIndex((x) => x.id === t.id);
@@ -769,6 +965,7 @@ Return only JSON:
       if (!list.length) state.categories = { office: cats.office, personal: cats.personal, updatedAt: Date.now() };
       else ['office', 'personal'].forEach((sp) => cats[sp].forEach((c) => { if (!state.categories[sp].some((x) => x.id === c.id)) { state.categories[sp].push(c); state.categories.updatedAt = Date.now(); } }));
     }
+    state.topics = dropSamples(state.topics);
     saveState(); render();
     showBanner(list.length ? `Import finished: ${added} new topics added, ${list.length - added} already here and combined. Nothing was removed.` : 'Categories imported.', 'ok');
   }
@@ -1025,7 +1222,8 @@ Return only JSON:
     });
     on('sync-signin-btn', 'click', () => cloud.api.signIn().catch((e) => { if (e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') $('sync-help').textContent = `Sign-in did not work: ${e.message}`; }));
     on('sync-signout-btn', 'click', () => cloud.api.signOut());
-    on('export-json-btn', 'click', () => download(`mindvault-backup-${C.localDay()}.json`, JSON.stringify({ v: 2, categories: state.categories, topics: state.topics.filter((t) => !t.isSample), exportedAt: new Date().toISOString() }, null, 2), 'application/json'));
+    on('fresh-btn', 'click', startFresh);
+    on('export-json-btn', 'click', exportBackup);
     on('export-md-btn', 'click', () => download(`mindvault-notes-${C.localDay()}.md`, briefText(liveTopics().filter((t) => !t.isSample), 'all topics'), 'text/markdown'));
     on('import-json-trigger-btn', 'click', () => $('import-json-input').click());
     on('import-json-input', 'change', async (e) => {
@@ -1056,6 +1254,18 @@ Return only JSON:
     on('remove-lock-btn', 'click', () => { state.settings.lock = { enabled: false, salt: '', hash: '', bioCredId: '', autoLock: true }; saveState({ push: false }); setLocked(false); updateLockSettings(); });
     on('autolock-checkbox', 'change', (e) => { state.settings.lock.autoLock = e.target.checked; saveState({ push: false }); });
 
+    // Laptop: paste a copied picture or file, or drag files in.
+    document.addEventListener('paste', (e) => {
+      const files = [...(e.clipboardData?.files || [])];
+      // Excel and Word also put a picture beside copied text. In a text box, the text is what is wanted.
+      if (!files.length || locked || (e.target.closest?.('input, textarea') && e.clipboardData.getData('text/plain'))) return;
+      e.preventDefault(); addFiles(files);
+    });
+    const hasFiles = (e) => !locked && [...(e.dataTransfer?.types || [])].includes('Files');
+    document.addEventListener('dragover', (e) => { if (hasFiles(e)) { e.preventDefault(); document.body.classList.add('dropping'); } });
+    document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
+    document.addEventListener('drop', (e) => { document.body.classList.remove('dropping'); if (hasFiles(e)) { e.preventDefault(); addFiles([...e.dataTransfer.files]); } });
+
     let last = 0;
     ['pointerdown', 'keydown'].forEach((n) => document.addEventListener(n, () => { if (Date.now() - last > 5000) { last = Date.now(); markActive(); } }));
     document.addEventListener('visibilitychange', () => {
@@ -1083,6 +1293,7 @@ Return only JSON:
     try { bioSupported = Boolean(await window.PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable?.()); } catch { bioSupported = false; }
     if (upgraded) await recoverLostClips();
     await recoverRecording();
+    await collectShared().catch(() => showBanner('The shared item could not be read. Please share it again.', 'warn'));
     runQueue();
   }
 

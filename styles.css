@@ -1127,3 +1127,7 @@ button {
 .move-select { min-width: 0; }
 .panel, .topic-card, .ask-bar { min-width: 0; }
 @media (max-width: 480px) { .count-pill { padding: 1px 4px; } html[data-text="3"] .count-pill { display: none; } .move-select { width: 100%; } }
+
+.secondary-btn.danger { color: var(--danger); }
+.btn-row input[type="text"] { flex: 1 1 140px; min-width: 0; min-height: 44px; }
+body.dropping::after { content: 'Drop to add to MindVault'; position: fixed; inset: 12px; z-index: 90; display: grid; place-items: center; border: 3px dashed var(--accent); border-radius: var(--radius-lg); background: var(--surface); opacity: 0.94; font-size: 1.5rem; font-weight: 700; color: var(--accent); pointer-events: none; }

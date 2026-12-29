@@ -14,7 +14,7 @@ News without a date never replaces dated news. A future date (a deadline or expi
 
 ## Where the data is
 - On the device: notes in the browser, recordings and original files in the browser's file store.
-- With sync on: the text of the notes in the owner's own Firebase project, readable by the owner's Google account only (`firestore.rules`). Recordings are not synced.
+- With sync on: notes, recordings, pictures and documents in the owner's own Firebase project, readable by the owner's Google account only (`firestore.rules`). Files are kept in Firestore in parts of 900 KB, inside the free 1 GB. Pictures over 900 KB are made lighter first.
 - This repository holds only the empty app.
 
 ## Turn on sync
@@ -25,3 +25,7 @@ News without a date never replaces dated news. A future date (a deadline or expi
 
 `sync.js` is built from `src/sync.js`:
 `npx esbuild src/sync.js --bundle --minify --format=iife --target=es2020 --define:MV_TEST=false --outfile=sync.js`
+
+## Adding things
+- Phone: record, paste, upload, or use **Share → MindVault** in WhatsApp and other apps (the app must be installed from Chrome).
+- Laptop: the same buttons, or drag files in, or copy a picture and press Ctrl+V.

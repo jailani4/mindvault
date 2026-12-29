@@ -101,7 +101,7 @@
           <span id="record-label">Tap to Record Thought</span>
         </button>
         <p class="capture-hint" id="capture-hint">
-          Say one thought or many. Each goes to its own topic.
+          Say one thought or many. You can also drag files here, or copy a picture and press Ctrl+V.
         </p>
 
         <div id="consent-note" class="consent-note hidden">
@@ -340,6 +340,15 @@
       </div>
 
       <div class="field section">
+        <h4>Start fresh</h4>
+        <p class="field-help">Deletes every note, recording and picture on all your devices. Your categories, AI key and lock stay. A backup of the text is downloaded first.</p>
+        <div class="btn-row">
+          <input type="text" id="fresh-word" placeholder="Type DELETE" aria-label="Type DELETE to confirm" autocomplete="off" />
+          <button class="secondary-btn danger" id="fresh-btn">Delete all notes</button>
+        </div>
+      </div>
+
+      <div class="field section" id="samples-section">
         <h4>Sample cards</h4>
         <p class="field-help">Remove the example cards once you start adding your own real Office and Personal notes.</p>
         <button class="ghost-btn danger" id="clear-samples-btn" style="width:fit-content;padding:6px 10px;border:1px solid var(--border);">

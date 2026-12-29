@@ -3,10 +3,11 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, connectAuthEmulator, signInWithCredential } from 'firebase/auth';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, connectFirestoreEmulator,
-  collection, doc, setDoc, getDoc, onSnapshot, waitForPendingWrites
+  collection, doc, setDoc, getDoc, deleteDoc, onSnapshot, waitForPendingWrites, Bytes
 } from 'firebase/firestore';
 
 const clean = (o) => JSON.parse(JSON.stringify(o));
+const PART = 900 * 1024; // one Firestore document holds at most 1 MiB, so files are kept in parts
 
 window.MVSync = {
   start(config, on) {
@@ -40,6 +41,8 @@ window.MVSync = {
         on.topics(snap.docs.map((d) => d.data()), ready);
         if (!sending) on.status(snap.metadata.fromCache ? (navigator.onLine ? 'connecting' : 'offline') : 'synced');
       }, fail));
+      stops.push(onSnapshot(at('meta', 'reset'), opts, (d) => on.reset(d.exists() ? d.data().at || 0 : 0, d.exists() || !d.metadata.fromCache), fail));
+      stops.push(onSnapshot(collection(db, 'users', u.uid, 'fileinfo'), opts, (snap) => on.files(snap.docs.map((d) => d.data()), !snap.metadata.fromCache), fail));
       stops.push(onSnapshot(at('meta', 'categories'), (d) => on.categories(d.exists() ? d.data() : null, !d.metadata.fromCache), fail));
     });
 
@@ -51,6 +54,30 @@ window.MVSync = {
       sendCategories: (c) => user && send(at('meta', 'categories'), c),
       sendOriginal: (id, text) => user && send(at('originals', id), { text }),
       getOriginal: async (id) => { if (!user) return null; const d = await getDoc(at('originals', id)); return d.exists() ? d.data().text : null; },
+      // Recordings and pictures: all parts first, then the card that says the file is complete.
+      sendFile: async (id, blob, type) => {
+        const buf = new Uint8Array(await blob.arrayBuffer());
+        const parts = Math.max(1, Math.ceil(buf.length / PART));
+        for (let n = 0; n < parts; n++) await setDoc(at('files', `${id}_${n}`), { file: id, n, data: Bytes.fromUint8Array(buf.slice(n * PART, (n + 1) * PART)) });
+        await setDoc(at('fileinfo', id), { id, type: type || '', size: buf.length, parts, at: Date.now() });
+      },
+      getFile: async (id) => {
+        if (!user) return null;
+        const info = await getDoc(at('fileinfo', id));
+        if (!info.exists()) return null;
+        const { parts, type, size } = info.data();
+        const docs = await Promise.all(Array.from({ length: parts }, (_, n) => getDoc(at('files', `${id}_${n}`))));
+        if (docs.some((d) => !d.exists())) return null;
+        const blob = new Blob(docs.map((d) => d.data().data.toUint8Array()), { type });
+        return blob.size === size ? blob : null;
+      },
+      deleteFile: async (info) => {
+        await deleteDoc(at('fileinfo', info.id));
+        for (let n = 0; n < info.parts; n++) await deleteDoc(at('files', `${info.id}_${n}`));
+      },
+      deleteOriginal: (id) => deleteDoc(at('originals', id)),
+      deleteTopic: (id) => deleteDoc(at('topics', id)),
+      sendReset: (time) => setDoc(at('meta', 'reset'), { at: time }),
       flush: () => waitForPendingWrites(db)
     };
   }
