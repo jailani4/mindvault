@@ -1141,3 +1141,10 @@ body.dropping::after { content: 'Drop to add to MindVault'; position: fixed; ins
 .field-row > *, .field-row .field { min-width: 0; }
 .field input, .field select, .field textarea { min-width: 0; max-width: 100%; box-sizing: border-box; }
 .field .field input, .field .field select { width: 100%; }
+
+.ask-result-body { white-space: pre-wrap; }
+.ask-sources { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ask-sources:not(:empty) { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.ask-sources .secondary-btn { text-align: left; white-space: normal; max-width: 100%; overflow-wrap: anywhere; font-size: 0.9375rem; }
+.full-text video { max-width: 100%; border-radius: var(--radius-sm); }
+.full-text .file-link { display: inline-flex; min-height: 44px; align-items: center; margin-bottom: 10px; }

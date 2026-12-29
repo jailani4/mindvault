@@ -7,6 +7,7 @@ import {
 } from 'firebase/firestore';
 
 const clean = (o) => JSON.parse(JSON.stringify(o));
+const TEXT_PART = 250000;
 const PART = 900 * 1024; // one Firestore document holds at most 1 MiB, so files are kept in parts
 
 window.MVSync = {
@@ -53,8 +54,21 @@ window.MVSync = {
       signOut: () => signOut(auth),
       sendTopic: (id, patch) => user && send(at('topics', id), patch),
       sendCategories: (c) => user && send(at('meta', 'categories'), c),
-      sendOriginal: (id, text) => user && send(at('originals', id), { text }),
-      getOriginal: async (id) => { if (!user) return null; const d = await getDoc(at('originals', id)); return d.exists() ? d.data().text : null; },
+      // Long texts are kept in parts too. The first part is written last, so a half-sent text is never taken as complete.
+      sendOriginal: (id, text) => {
+        if (!user) return;
+        const cuts = [0];
+        while (text.length - cuts[cuts.length - 1] > TEXT_PART) { let end = cuts[cuts.length - 1] + TEXT_PART; if (/[\uD800-\uDBFF]/.test(text[end - 1])) end -= 1; cuts.push(end); }
+        for (let n = 1; n < cuts.length; n++) send(at('originals', `${id}__${n}`), { text: text.slice(cuts[n], cuts[n + 1]) });
+        send(at('originals', id), { text: text.slice(0, cuts[1]), parts: cuts.length });
+      },
+      getOriginal: async (id) => {
+        if (!user) return null;
+        const d = await getDoc(at('originals', id));
+        if (!d.exists()) return null;
+        const more = await Promise.all(Array.from({ length: (d.data().parts || 1) - 1 }, (_, n) => getDoc(at('originals', `${id}__${n + 1}`))));
+        return more.every((x) => x.exists()) ? d.data().text + more.map((x) => x.data().text).join('') : null;
+      },
       // Recordings and pictures: all parts first, then the card that says the file is complete.
       sendFile: async (id, blob, type) => {
         const buf = new Uint8Array(await blob.arrayBuffer());
@@ -85,7 +99,11 @@ window.MVSync = {
         await deleteDoc(at('fileinfo', info.id));
         for (let n = 0; n < info.parts; n++) await deleteDoc(at('files', `${info.id}_${n}`));
       },
-      deleteOriginal: (id) => deleteDoc(at('originals', id)),
+      deleteOriginal: async (id) => {
+        const d = await getDoc(at('originals', id));
+        for (let n = 1; n < ((d.exists() && d.data().parts) || 1); n++) await deleteDoc(at('originals', `${id}__${n}`));
+        await deleteDoc(at('originals', id));
+      },
       deleteTopic: (id) => deleteDoc(at('topics', id)),
       sendReset: (time) => setDoc(at('meta', 'reset'), { at: time }),
       flush: () => waitForPendingWrites(db)

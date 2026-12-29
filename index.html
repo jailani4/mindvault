@@ -101,7 +101,7 @@
           <span id="record-label">Tap to Record Thought</span>
         </button>
         <p class="capture-hint" id="capture-hint">
-          Say one thought or many. You can also drag files here, or copy a picture and press Ctrl+V.
+          Say one thought or many. You can also drag files here (Word, Excel, PDF, email, pictures), or copy a picture and press Ctrl+V.
         </p>
 
         <div id="consent-note" class="consent-note hidden">
@@ -115,7 +115,7 @@
             type="file"
             id="file-input"
             class="hidden"
-            accept="image/*,audio/*,.pdf,.txt,.md,.csv,.json"
+            accept="image/*,audio/*,video/*,.xlsx,.xlsm,.xlsb,.xls,.ods,.csv,.tsv,.docx,.docm,.doc,.rtf,.odt,.pptx,.pptm,.ppsx,.pdf,.eml,.msg,.zip,.html,.htm,.txt,.md,.json,.xml,.log,.ics,.vcf"
             multiple
           />
         </div>
@@ -147,7 +147,8 @@
           <span id="ask-result-title">Answer (Current Memory Only)</span>
           <button class="ghost-btn" id="ask-close-btn">Dismiss</button>
         </div>
-        <div class="ask-result-body" id="ask-result-body"></div>
+        <div class="ask-result-body" id="ask-result-body" aria-live="polite"></div>
+        <div class="ask-sources" id="ask-sources"></div>
       </div>
 
       <div id="status-banner" class="banner info hidden">

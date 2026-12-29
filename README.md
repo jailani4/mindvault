@@ -32,3 +32,10 @@ News without a date never replaces dated news. A future date (a deadline or expi
 
 ## Space guard
 Recordings and pictures leave the cloud after 3 months (changeable in Settings), unless "Keep" is on. Only a device that holds the file may remove the cloud copy, so the last copy is never removed. Text and transcripts always stay. At 70% full the app warns, and at 90% it stops sending files so text can keep syncing.
+
+## Files it can read
+Excel (xlsx, xlsm, xlsb, xls, ods, csv, tsv), Word (docx, docm, doc, rtf, odt), PowerPoint (pptx, pptm, ppsx), PDF, email (eml, msg, with Office attachments), web pages, plain text, zip (up to 30 files), pictures, audio and video. Not old PowerPoint (ppt), and not files with a password. At most 50 MB a file; 14 MB for pictures, audio, video and scanned PDFs, which go to the AI as they are.
+
+Office files, emails and PDF text are read on the device in a worker (`reader.js`, `reader-pdf.js`, built from `src/`). Sums on sheets are calculated by `core.js`, not by the AI. Ask searches the full texts, and shows which files it used.
+
+Libraries: SheetJS (Apache-2.0), PDF.js (Apache-2.0), fflate (MIT), postal-mime (MIT-0), msgreader (Apache-2.0), word-extractor (MIT).

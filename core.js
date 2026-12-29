@@ -35,7 +35,7 @@
 
   /* Decide when a piece of news is from. The app decides, not the AI:
      1 the date you typed, or "new today", 2 a clear date in the content, 3 today for a live recording,
-     4 the date in the file name, 5 a guess (you are asked to check),
+     4 the date in the file name, or the day an Office file was last saved, 5 a guess (you are asked to check),
      6 unknown (you are asked, and it never replaces dated news). A future date is never "when it was said". */
   function resolveDate(o) {
     const today = o.today || localDay();
@@ -45,8 +45,10 @@
     const captured = localDay(o.capturedAt) || today;
     if (o.when === 'today') return { eventDate: captured, eventTime: null, dateSource: 'you', needsCheck: false };
     if (o.aiConfidence === 'exact' && ok(o.aiDate)) return { eventDate: o.aiDate, eventTime: time, dateSource: 'content', needsCheck: false };
+    if (ok(o.sentDate)) return { eventDate: o.sentDate, eventTime: TIME.test(o.sentTime || '') ? o.sentTime : null, dateSource: 'content', needsCheck: false };
     if (o.live) return { eventDate: captured, eventTime: null, dateSource: 'recorded', needsCheck: false };
     if (ok(o.fileNameDate)) return { eventDate: o.fileNameDate, eventTime: null, dateSource: 'file', needsCheck: false };
+    if (ok(o.savedDate)) return { eventDate: o.savedDate, eventTime: null, dateSource: 'saved-file', needsCheck: false };
     if (o.aiConfidence === 'guess' && ok(o.aiDate)) return { eventDate: o.aiDate, eventTime: null, dateSource: 'guess', needsCheck: true };
     if (ok(o.fileModifiedDate) && o.fileModifiedDate < today) return { eventDate: o.fileModifiedDate, eventTime: null, dateSource: 'guess', needsCheck: true };
     return { eventDate: null, eventTime: null, dateSource: 'unknown', needsCheck: true };
@@ -214,7 +216,87 @@
     return (Array.isArray(parsedTopics) ? parsedTopics : []).filter((t) => t && t.id).map((t) => (t.entries ? t : convertOldTopic(t)));
   }
 
+  // ---- Numbers in sheets. An AI is not a calculator, so sums and filters are done here. ----
+  const TOTAL_ROW = /^\s*(grand|sub|net)?[\s-]*(total|sum)s?\b|^\s*(المجموع|الإجمالي|الاجمالي|مجموع)/i;
+  function toNumber(v) {
+    if (typeof v === 'number') return v;
+    if (typeof v !== 'string' || /^\s*0\d/.test(v)) return null;
+    if (!/^\s*[(-]?\s*(AED|USD|EUR|INR|\$|€|₹)?\s*-?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?\)?\s*(AED|USD|EUR|INR)?\s*$/i.test(v)) return null;
+    const n = Number(v.replace(/[^\d.]/g, ''));
+    return /^\s*\(|-/.test(v) ? -n : n;
+  }
+  const isTotalRow = (cells) => TOTAL_ROW.test(String(cells.find((v) => typeof v === 'string' && v && toNumber(v) === null) || ''));
+
+  // The last line of a text that was too long to keep whole. Sums on such a sheet must say that they are not complete.
+  const CUT_MARK = '(The file is longer. The rest is only in the original file.)';
+
+  // Reads the rows back from the text that the file reader made.
+  function sheetRows(text, sheet) {
+    const facts = {}; let name = null;
+    const lines = String(text).split('\n');
+    const start = lines.findIndex((l) => l.startsWith('ROWS ('));
+    lines.slice(0, Math.max(0, start)).forEach((l) => {
+      const s = l.match(/^Sheet "(.*)"/); if (s) name = s[1];
+      const h = l.match(/^Header row: (\d+)/); if (h && name !== null) facts[name] = Number(h[1]);
+    });
+    const names = Object.keys(facts);
+    const want = names.find((n) => normTitle(n) === normTitle(sheet)) ?? (names.length === 1 || !sheet ? names[0] : undefined);
+    if (want === undefined) return null;
+    let on = false; const rows = [];
+    lines.slice(start + 1).forEach((l) => {
+      const s = l.match(/^## Sheet "(.*)"/); if (s) { on = s[1] === want; return; }
+      const r = on && l.match(/^(\d+): (.*)$/); if (r) rows.push({ n: Number(r[1]), cells: r[2].split(' | ') });
+    });
+    const head = rows.find((r) => r.n === facts[want]);
+    return head ? { sheet: want, columns: head.cells, rows: rows.filter((r) => r.n > head.n && !isTotalRow(r.cells)) } : null;
+  }
+
+  // c: { sheet, where: [{ column, op, value }], measure: column to sum, by: column to group }
+  function calculate(text, c) {
+    const t = sheetRows(text, c.sheet);
+    if (!t) return { error: 'sheet not found' };
+    const col = (name) => { const k = normTitle(name); let i = t.columns.findIndex((x) => normTitle(x) === k); if (i < 0) i = t.columns.findIndex((x) => normTitle(x).includes(k) || (normTitle(x) && k.includes(normTitle(x)))); return i; };
+    const tests = (c.where || []).map((w) => ({ i: col(w.column), op: w.op || '=', v: w.value }));
+    const m = c.measure ? col(c.measure) : -1; const g = c.by ? col(c.by) : -1;
+    if (tests.some((x) => x.i < 0) || (c.measure && m < 0) || (c.by && g < 0)) return { error: 'column not found', columns: t.columns };
+    const pass = (cells) => tests.every(({ i, op, v }) => {
+      const a = cells[i] ?? ''; const na = toNumber(a); const nb = toNumber(String(v));
+      const [x, y] = na !== null && nb !== null ? [na, nb] : [String(a).toLowerCase().trim(), String(v).toLowerCase().trim()];
+      if (['>', '<', '>=', '<='].includes(op) && (x === '' || typeof x !== typeof y)) return false;
+      switch (op) { case '=': return x === y; case '!=': return x !== y; case 'contains': return String(a).toLowerCase().includes(String(v).toLowerCase().trim()); case '>': return x > y; case '<': return x < y; case '>=': return x >= y; case '<=': return x <= y; default: return false; }
+    });
+    const hit = t.rows.filter((r) => pass(r.cells));
+    const stat = (rows) => { const o = { rows: rows.length }; if (m >= 0) { const n = rows.map((r) => toNumber(r.cells[m] ?? '')).filter((x) => x !== null); const two = (x) => Math.round(x * 100) / 100; if (n.length) Object.assign(o, { sum: two(n.reduce((x, y) => x + y, 0)), smallest: n.reduce((x, y) => Math.min(x, y)), largest: n.reduce((x, y) => Math.max(x, y)), average: two(n.reduce((x, y) => x + y, 0) / n.length) }); } return o; };
+    const out = { sheet: t.sheet, ...(String(text).trimEnd().endsWith(CUT_MARK) ? { incomplete: `Only the rows up to Excel row ${t.rows.length ? t.rows[t.rows.length - 1].n : 0} could be used. The file has more. Say this in the answer.` } : {}), ...stat(hit), firstRows: hit.slice(0, 25).map((r) => Object.fromEntries(t.columns.map((k, i) => [k || `Column ${i + 1}`, r.cells[i] ?? '']))) };
+    if (g >= 0) { const map = new Map(); hit.forEach((r) => { const k = r.cells[g] || '(empty)'; if (!map.has(k)) map.set(k, []); map.get(k).push(r); }); out.groups = Object.fromEntries([...map].slice(0, 60).map(([k, r]) => [k, stat(r)])); }
+    return out;
+  }
+
+  // ---- Finding the right parts of long texts ----
+  const STOP = new Set('the a an and or of to in on for is are was were be been what when where which who whom whose how why do does did can could should would will with from by at as it its this that these those my our your me we you i there any all about have has had give show tell list please latest last'.split(' '));
+  function searchWords(q) {
+    return [...new Set(String(q).toLowerCase().split(/[^\p{L}\p{N}./-]+/u).map((w) => w.replace(/^[./-]+|[./-]+$/g, '')).filter((w) => w && !STOP.has(w) && (w.length > 2 || /\d/.test(w))).map((w) => (/^[a-z]{5,}$/.test(w) ? w.replace(/(ing|ed|es|s)$/, '') : w)))];
+  }
+  function countHits(text, words) { const low = String(text).toLowerCase(); return words.reduce((n, w) => n + (low.includes(w) ? 1 + (/\d/.test(w) ? 2 : 0) : 0), 0); }
+  function passages(text, words, room) {
+    if (text.length <= room) return { text, whole: true };
+    const blocks = []; let cur = ''; let section = '';
+    const push = () => { if (cur) blocks.push({ i: blocks.length, section, text: cur }); cur = ''; };
+    text.split('\n').forEach((raw) => { for (let k = 0; k < raw.length || k === 0; k += 1500) { const l = raw.slice(k, k + 1500); if (/^(## |\[Page )/.test(l)) { push(); section = l; } if (cur.length + l.length > 1500) push(); cur += `${l}\n`; } });
+    push();
+    const low = blocks.map((b) => b.text.toLowerCase());
+    const weight = words.map((w) => { const df = low.filter((t) => t.includes(w)).length; return df ? Math.log(1 + blocks.length / df) : 0; });
+    const score = (i) => words.reduce((n, w, k) => n + (low[i].includes(w) ? weight[k] : 0), 0);
+    const take = new Set(); let used = 0;
+    for (const b of blocks) { if (used + b.text.length > Math.min(room * 0.3, 8000)) break; take.add(b.i); used += b.text.length; }
+    blocks.map((b) => [score(b.i), b]).filter(([s, b]) => s > 0 && !take.has(b.i)).sort((a, b) => b[0] - a[0] || a[1].i - b[1].i).forEach(([, b]) => { if (used + b.text.length + b.section.length + 10 <= room) { take.add(b.i); used += b.text.length + b.section.length + 10; } });
+    let out = ''; let prev = -1;
+    blocks.filter((b) => take.has(b.i)).forEach((b) => { if (b.i !== prev + 1) out += `...\n${b.text.startsWith(b.section) ? '' : `(in ${b.section})\n`}`; out += b.text; prev = b.i; });
+    return { text: out, whole: false };
+  }
+
   return {
+    CUT_MARK, toNumber, isTotalRow, sheetRows, calculate, searchWords, countHits, passages,
     uid, clock, localDay, validDay, dateFromFileName, resolveDate, statusRank, compareNewest, ranked, latest, older, alive,
     normTitle, stable, pickNewer, metaOf, mergeTopic, diffTopic, convertOldTopic, rescueSamples, toTopicList
   };
