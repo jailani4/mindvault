@@ -29,3 +29,6 @@ News without a date never replaces dated news. A future date (a deadline or expi
 ## Adding things
 - Phone: record, paste, upload, or use **Share → MindVault** in WhatsApp and other apps (the app must be installed from Chrome).
 - Laptop: the same buttons, or drag files in, or copy a picture and press Ctrl+V.
+
+## Space guard
+Recordings and pictures leave the cloud after 3 months (changeable in Settings), unless "Keep" is on. Only a device that holds the file may remove the cloud copy, so the last copy is never removed. Text and transcripts always stay. At 70% full the app warns, and at 90% it stops sending files so text can keep syncing.

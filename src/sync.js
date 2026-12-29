@@ -43,7 +43,8 @@ window.MVSync = {
       }, fail));
       stops.push(onSnapshot(at('meta', 'reset'), opts, (d) => on.reset(d.exists() ? d.data().at || 0 : 0, d.exists() || !d.metadata.fromCache), fail));
       stops.push(onSnapshot(collection(db, 'users', u.uid, 'fileinfo'), opts, (snap) => on.files(snap.docs.map((d) => d.data()), !snap.metadata.fromCache), fail));
-      stops.push(onSnapshot(at('meta', 'categories'), (d) => on.categories(d.exists() ? d.data() : null, !d.metadata.fromCache), fail));
+      stops.push(onSnapshot(at('meta', 'prefs'), opts, (d) => on.prefs(d.exists() ? d.data() : null, !d.metadata.fromCache), fail));
+      stops.push(onSnapshot(at('meta', 'categories'), opts, (d) => on.categories(d.exists() ? d.data() : null, !d.metadata.fromCache), fail));
     });
 
     return {
@@ -64,13 +65,22 @@ window.MVSync = {
       getFile: async (id) => {
         if (!user) return null;
         const info = await getDoc(at('fileinfo', id));
-        if (!info.exists()) return null;
+        if (!info.exists() || info.data().removed) return null;
         const { parts, type, size } = info.data();
         const docs = await Promise.all(Array.from({ length: parts }, (_, n) => getDoc(at('files', `${id}_${n}`))));
         if (docs.some((d) => !d.exists())) return null;
         const blob = new Blob(docs.map((d) => d.data().data.toUint8Array()), { type });
         return blob.size === size ? blob : null;
       },
+      // Space guard: take the cloud copy away, but leave a small card so no device sends the file again.
+      // "clearing" stays until every part is gone, so an interrupted removal is finished the next time.
+      removeCopy: async (info) => {
+        const card = { id: info.id, type: info.type || '', at: info.at || 0, removed: true };
+        await setDoc(at('fileinfo', info.id), { ...card, size: info.size, parts: info.parts, clearing: true });
+        for (let n = 0; n < info.parts; n++) await deleteDoc(at('files', `${info.id}_${n}`));
+        await setDoc(at('fileinfo', info.id), { ...card, size: 0, parts: 0, clearing: false });
+      },
+      sendPrefs: (p) => user && send(at('meta', 'prefs'), p),
       deleteFile: async (info) => {
         await deleteDoc(at('fileinfo', info.id));
         for (let n = 0; n < info.parts; n++) await deleteDoc(at('files', `${info.id}_${n}`));

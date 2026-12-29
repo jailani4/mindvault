@@ -1131,3 +1131,13 @@ button {
 .secondary-btn.danger { color: var(--danger); }
 .btn-row input[type="text"] { flex: 1 1 140px; min-width: 0; min-height: 44px; }
 body.dropping::after { content: 'Drop to add to MindVault'; position: fixed; inset: 12px; z-index: 90; display: grid; place-items: center; border: 3px dashed var(--accent); border-radius: var(--radius-lg); background: var(--surface); opacity: 0.94; font-size: 1.5rem; font-weight: 700; color: var(--accent); pointer-events: none; }
+
+.space-box { display: flex; flex-direction: column; gap: 8px; }
+.space-box label { font-weight: 600; font-size: 1rem; }
+.space-meter { height: 10px; border-radius: 5px; background: var(--border); overflow: hidden; }
+.space-meter span { display: block; height: 100%; width: 0; background: var(--accent); }
+.space-meter.high span { background: var(--warn, #B45309); }
+.ghost-btn.kept { color: var(--accent); font-weight: 700; }
+.field-row > *, .field-row .field { min-width: 0; }
+.field input, .field select, .field textarea { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.field .field input, .field .field select { width: 100%; }

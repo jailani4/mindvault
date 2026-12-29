@@ -56,7 +56,8 @@
       categories: { ...clone(DEFAULT_CATEGORIES), updatedAt: 0 },
       topics: C.toTopicList(clone(SAMPLES)),
       pending: [],
-      recording: null
+      recording: null,
+      prefs: { fileDays: 90, updatedAt: 0 }
     };
   }
 
@@ -85,6 +86,7 @@
     }
     s.justUpgraded = Boolean(old);
     s.resetAt = src.resetAt || 0;
+    if (src.prefs) s.prefs = { ...def.prefs, ...src.prefs };
     s.topics = C.rescueSamples(s.topics);
     // One second look at what the first version saved: anything not carried over yet is added now.
     if (!src.checkedV1) {
@@ -107,7 +109,7 @@
     space: 'office', categoryId: 'all', filter: '', mode: 'thought', open: {}, dateEdit: null, onlyCheck: false,
     recorder: null, chunks: [], recordStart: 0, timerId: null, wake: null, busy: false
   };
-  const cloud = { api: null, user: null, status: 'off', ready: false, resetKnown: false, topics: new Map(), categories: null, files: null, sending: new Set() };
+  const cloud = { api: null, user: null, status: 'off', ready: false, resetKnown: false, topics: new Map(), categories: null, files: null, filesFresh: false, prefs: null, sending: new Set() };
 
   function saveState({ push = true } = {}) {
     try {
@@ -181,10 +183,28 @@
     document.documentElement.setAttribute('data-text', String(state.settings.textSize || 1));
   }
 
+  // ---- Cloud space ----
+  const SPACE = 1024 * 1048576;
+  const spaceUsed = () => (cloud.files ? [...cloud.files.values()].reduce((n, f) => n + (f.size || 0), 0) : 0);
+  // Text and files share the same free space. Files stop at 90%, so notes always have room to sync.
+  const spacePaused = () => spaceUsed() >= SPACE * (window.MV_SPACE_PAUSE || 0.9);
+  const DAYS_TEXT = { 30: '1 month', 90: '3 months', 180: '6 months' };
+  function showSpace() {
+    const on = Boolean(cloud.user && cloud.files);
+    $('space-box').classList.toggle('hidden', !on);
+    if (!on) return;
+    const pct = Math.min(100, (spaceUsed() / SPACE) * 100);
+    $('space-fill').style.width = `${pct ? Math.max(1, pct) : 0}%`;
+    $('space-meter').classList.toggle('high', pct >= 70);
+    $('space-meter').setAttribute('aria-label', `${Math.round(pct)}% of the free space is used`);
+    $('file-days-select').value = String(state.prefs.fileDays);
+  }
+
   function filesHelp() {
     if (!cloud.files) return '';
-    const used = [...cloud.files.values()].reduce((n, f) => n + (f.size || 0), 0) / 1048576;
+    const used = spaceUsed() / 1048576;
     const left = filesToSend().length;
+    if (spacePaused()) return `The free space is nearly full (${Math.round(used)} of 1,000 MB). New recordings and pictures wait on this device, so your text can keep syncing.`;
     return `Recordings and pictures use ${used < 10 ? used.toFixed(1) : Math.round(used)} MB of the free 1,000 MB.${left ? ` ${left} still to send from this device.` : ''}`;
   }
 
@@ -195,7 +215,7 @@
   function updateStatus() {
     const hasKey = Boolean((state.settings.geminiApiKey || '').trim());
     $('ai-status-dot').classList.toggle('connected', hasKey && ['synced', 'sending', 'off'].includes(cloud.status));
-    const left = cloud.status === 'synced' ? filesToSend().length : 0;
+    const left = cloud.status === 'synced' && !spacePaused() ? filesToSend().length : 0;
     $('ai-status-text').textContent = `${left ? `Sending ${left} ${left === 1 ? 'file' : 'files'}...` : SYNC_TEXT[cloud.status]}${hasKey ? '' : ' · AI key missing'}`;
     const help = {
       off: 'Sync is not set up yet. Notes stay on this device.',
@@ -203,6 +223,7 @@
       error: `Sync stopped: ${cloud.error || 'unknown reason'}`
     };
     $('sync-help').textContent = help[cloud.status] || `Signed in as ${cloud.user ? cloud.user.email : ''}. ${SYNC_TEXT[cloud.status]}. ${filesHelp()}`;
+    showSpace();
     $('samples-section').classList.toggle('hidden', !state.topics.some((t) => t.isSample));
     $('sync-signin-btn').classList.toggle('hidden', !cloud.api || Boolean(cloud.user));
     $('sync-signout-btn').classList.toggle('hidden', !cloud.user);
@@ -233,6 +254,7 @@
     return `<div class="entry-tools">
       ${e.audioClipId ? btn('play', '▶ Play recording') : ''}
       ${e.hasText || e.fileId ? btn('text', e.fileId ? 'See original' : 'Full text') : ''}
+      ${e.audioClipId || e.fileId ? btn('keep', e.keepFile ? '★ Kept' : '☆ Keep').replace('ghost-btn', e.keepFile ? 'ghost-btn kept' : 'ghost-btn') : ''}
       ${isLatest ? '' : btn('pin', 'Make latest')}
       ${ui.dateEdit === e.id ? '' : btn('edit-date', 'Change date')}
       ${isLatest ? '' : btn('split', 'Not this topic')}
@@ -720,7 +742,8 @@ Return only JSON:
     if (blob) await putFile('clips', id, blob).catch(() => {});
     return blob;
   }
-  const notHere = () => (!navigator.onLine ? 'You are offline. This file is on another device, so it opens when you are online.' : 'This file has not arrived yet. Open MindVault on the device where you added it, and wait until it says Synced.');
+  const notHere = (id) => (cloud.files?.get(id)?.removed ? 'This file is no longer in the cloud, to save space. It is still on the device where you added it. Open it there and tap "Keep" to have it everywhere again.'
+    : !navigator.onLine ? 'You are offline. This file is on another device, so it opens when you are online.' : 'This file has not arrived yet. Open MindVault on the device where you added it, and wait until it says Synced.');
 
   function usedFileIds() {
     const ids = new Set();
@@ -728,7 +751,17 @@ Return only JSON:
     return ids;
   }
   const localFiles = new Set();
-  function filesToSend() { return cloud.files ? [...usedFileIds()].filter((id) => localFiles.has(id) && !cloud.files.has(id)) : []; }
+  function keptFileIds() {
+    const ids = new Set();
+    state.topics.filter(C.alive).forEach((t) => C.ranked(t).forEach((e) => { if (e.keepFile) [e.audioClipId, e.fileId].forEach((id) => id && ids.add(id)); }));
+    return ids;
+  }
+  function filesToSend() {
+    if (!cloud.files) return [];
+    const kept = keptFileIds();
+    // A copy that the space guard removed is sent again only when somebody taps "Keep".
+    return [...usedFileIds()].filter((id) => localFiles.has(id) && (!cloud.files.has(id) || (cloud.files.get(id).removed && !cloud.files.get(id).clearing && kept.has(id))));
+  }
 
   // A smaller copy of big pictures goes to the cloud. The original stays on the device that took it.
   async function lighter(blob) {
@@ -745,12 +778,12 @@ Return only JSON:
 
   let filesBusy = false;
   async function sendFiles() {
-    if (filesBusy || !cloud.user || !cloud.ready || !cloud.resetKnown || !cloud.files) return;
+    if (filesBusy || !cloud.user || !cloud.ready || !cloud.resetKnown || !cloud.files || !cloud.filesFresh) return;
     filesBusy = true;
     try {
       (await fileKeys('clips').catch(() => [])).forEach((k) => localFiles.add(k));
       let id;
-      while ((id = filesToSend().find((x) => !cloud.sending.has(x)))) {
+      while (!spacePaused() && (id = filesToSend().find((x) => !cloud.sending.has(x)))) {
         cloud.sending.add(id);
         const blob = await getFile('clips', id).catch(() => null);
         if (!blob) { localFiles.delete(id); continue; }
@@ -758,10 +791,41 @@ Return only JSON:
         const out = await lighter(blob);
         await cloud.api.sendFile(id, out, out.type || blob.type);
         cloud.files?.set(id, { id, size: out.size, parts: 1 });
+        cloud.sending.delete(id);
       }
     } catch (e) { cloud.sending.clear(); syncError(e); }
     filesBusy = false;
     updateStatus();
+  }
+
+  /* Space guard. A cloud copy goes when it is older than the chosen time and nobody tapped "Keep".
+     Only a device that really holds the file may do it, so the last copy is never removed. */
+  async function spaceGuard() {
+    if (filesBusy || !navigator.onLine || !cloud.user || !cloud.ready || !cloud.resetKnown || !cloud.filesFresh || !cloud.prefs) return;
+    filesBusy = true;
+    try {
+      const days = Number(state.prefs.fileDays);
+      const kept = keptFileIds();
+      const used = usedFileIds();
+      for (const info of [...cloud.files.values()]) {
+        const old = days > 0 && info.at && Date.now() - info.at > days * 864e5 && !info.removed && used.has(info.id) && !kept.has(info.id);
+        if (!old && !info.clearing) continue;
+        if (old) {
+          const here = await getFile('clips', info.id).catch(() => null);
+          if (!here || !here.size) continue;
+        }
+        await cloud.api.removeCopy(info);
+      }
+    } catch (e) { syncError(e); }
+    filesBusy = false;
+    updateStatus();
+    const pct = Math.round((spaceUsed() / SPACE) * 100);
+    const from = window.MV_SPACE_WARN || 70;
+    if (pct >= from && !ui.spaceTold) {
+      ui.spaceTold = true;
+      showBanner(`Your free cloud space is ${pct}% full. In Settings, choose a shorter time for recordings and pictures.`, 'warn', { label: 'Open Settings', run: () => { hideBanner(); openSettings(); } });
+    }
+    sendFiles();
   }
 
   // Files of topics deleted more than 7 days ago are removed for good, here and in the cloud.
@@ -786,7 +850,7 @@ Return only JSON:
     if (slot) slot.textContent = 'Loading...';
     const blob = await localOrCloudFile(fileId);
     if (slot) slot.textContent = '';
-    if (!blob) { showBanner(notHere(), 'warn'); return; }
+    if (!blob) { showBanner(notHere(fileId), 'warn'); return; }
     if (!slot) return;
     slot.innerHTML = '';
     const a = Object.assign(document.createElement('audio'), { controls: true, autoplay: true, className: 'audio-mini', src: URL.createObjectURL(blob) });
@@ -806,7 +870,7 @@ Return only JSON:
       const url = URL.createObjectURL(blob);
       if (blob.type.startsWith('image/')) body.appendChild(Object.assign(document.createElement('img'), { src: url, alt: e.source || 'Original picture' }));
       else body.appendChild(Object.assign(document.createElement('a'), { href: url, target: '_blank', rel: 'noopener', textContent: 'Open the document' }));
-    } else if (e.fileId) body.appendChild(Object.assign(document.createElement('p'), { textContent: notHere() }));
+    } else if (e.fileId) body.appendChild(Object.assign(document.createElement('p'), { textContent: notHere(e.fileId) }));
     if (text) body.appendChild(Object.assign(document.createElement('div'), { textContent: text }));
     if (!body.childNodes.length) body.textContent = 'No full text was kept for this note.';
   }
@@ -815,7 +879,7 @@ Return only JSON:
   function syncError(e) {
     cloud.status = 'error';
     cloud.error = e.code === 'permission-denied' ? 'this Google account is not allowed. Sign in with the owner account.'
-      : e.code === 'resource-exhausted' ? 'the free Google limit for today is reached. It continues by itself tomorrow. Nothing is lost.' : e.message;
+      : e.code === 'resource-exhausted' ? 'the free Google limit is reached. Your notes are safe on this device and sync again when Google resets the limit.' : e.message;
     updateStatus();
   }
   function startSync() {
@@ -825,7 +889,7 @@ Return only JSON:
       status: (s) => { if (cloud.user && cloud.status !== 'error') { cloud.status = s; updateStatus(); } },
       error: syncError,
       user: (u) => {
-        cloud.user = u; cloud.ready = false; cloud.resetKnown = false; cloud.error = null; cloud.topics.clear(); cloud.categories = null; cloud.files = null; cloud.sending.clear();
+        cloud.user = u; cloud.ready = false; cloud.resetKnown = false; cloud.error = null; cloud.topics.clear(); cloud.categories = null; cloud.files = null; cloud.filesFresh = false; cloud.prefs = null; cloud.sending.clear();
         cloud.status = u ? 'connecting' : 'signedout'; updateStatus();
         if (!u) return;
         $('settings-modal').classList.add('hidden');
@@ -841,7 +905,7 @@ Return only JSON:
           if (i < 0) { state.topics.push(merged); changed = true; } else if (C.stable(merged) !== C.stable(state.topics[i])) { state.topics[i] = merged; changed = true; }
         });
         if (changed) { state.topics = dropSamples(state.topics); saveState({ push: false }); if (!document.activeElement?.closest?.('.date-check')) render(); }
-        if (ready && !cloud.ready) { cloud.ready = true; sendWaitingTexts(); setTimeout(cleanDeleted, 8000); }
+        if (ready && !cloud.ready) { cloud.ready = true; sendWaitingTexts(); setTimeout(cleanDeleted, 8000); clearInterval(guardTimer); guardTimer = setInterval(spaceGuard, 6 * 36e5); setTimeout(spaceGuard, window.MV_GUARD_MS || 15000); }
         if (cloud.ready) schedulePush();
       },
       reset: (at, known) => {
@@ -851,7 +915,13 @@ Return only JSON:
       files: (list, ready) => {
         if (!ready && !list.length) return;
         cloud.files = new Map(list.map((f) => [f.id, f]));
+        if (ready) cloud.filesFresh = true;
         updateStatus(); sendFiles();
+      },
+      prefs: (p, ready) => {
+        if (p && (p.updatedAt || 0) > (state.prefs.updatedAt || 0)) { state.prefs = p; saveState({ push: false }); updateStatus(); }
+        cloud.prefs = p || (ready ? { updatedAt: 0 } : cloud.prefs);
+        if (cloud.prefs && (state.prefs.updatedAt || 0) > (cloud.prefs.updatedAt || 0)) { cloud.prefs = clone(state.prefs); cloud.api.sendPrefs(state.prefs); }
       },
       categories: (c, ready) => {
         if (c && (c.updatedAt || 0) > (state.categories.updatedAt || 0)) { state.categories = c; saveState({ push: false }); render(); }
@@ -861,6 +931,7 @@ Return only JSON:
     });
   }
 
+  let guardTimer = null;
   let pushTimer = null;
   function schedulePush() {
     if (!cloud.api || !cloud.user) return;
@@ -1085,6 +1156,11 @@ Return only JSON:
       case 'history': ui.open[t.id] = !ui.open[t.id]; render(); break;
       case 'play': play(e.audioClipId, e.id); break;
       case 'text': showOriginal(e); break;
+      case 'keep':
+        if (e.keepFile) e.keepFile = false; else e.keepFile = true;
+        touch(e); saveState(); render();
+        showBanner(e.keepFile ? 'This file will stay on all your devices.' : Number(state.prefs.fileDays) ? `This file leaves the cloud after ${DAYS_TEXT[state.prefs.fileDays]}. It stays on the device where you added it.` : 'Keep is off for this file.', 'ok');
+        break;
       case 'copy': copy(briefText([t], t.title), `Copied "${t.title}". Paste it in any Claude chat or project.`); break;
       case 'pin': t.pinnedEntryId = e.id; t.pinnedAt = new Date().toISOString(); touch(t); saveState(); render(); showBanner(`"${t.title}" now shows this as the latest.`, 'ok'); break;
       case 'edit-date': ui.dateEdit = e.id; render(); break;
@@ -1222,6 +1298,12 @@ Return only JSON:
     });
     on('sync-signin-btn', 'click', () => cloud.api.signIn().catch((e) => { if (e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') $('sync-help').textContent = `Sign-in did not work: ${e.message}`; }));
     on('sync-signout-btn', 'click', () => cloud.api.signOut());
+    on('file-days-select', 'change', (e) => {
+      state.prefs = touch({ ...state.prefs, fileDays: Number(e.target.value) });
+      saveState({ push: false });
+      if (cloud.user && cloud.prefs) { cloud.prefs = clone(state.prefs); cloud.api.sendPrefs(state.prefs); }
+      setTimeout(spaceGuard, 500);
+    });
     on('fresh-btn', 'click', startFresh);
     on('export-json-btn', 'click', exportBackup);
     on('export-md-btn', 'click', () => download(`mindvault-notes-${C.localDay()}.md`, briefText(liveTopics().filter((t) => !t.isSample), 'all topics'), 'text/markdown'));
