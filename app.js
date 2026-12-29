@@ -593,7 +593,8 @@ Return only JSON:
         const blob = await getFile('clips', p.fileId);
         if (!blob) throw new AppError('GONE', 'The file is no longer on this device.');
         if (p.ext) {
-          doc = await readDoc(blob, `file.${p.ext}`);
+          // If a PDF cannot be opened here, the AI still gets a chance to read it.
+          doc = await readDoc(blob, `file.${p.ext}`).catch((e) => { if (p.ext === 'pdf' && ['DAMAGED', 'TIME'].includes(e.code)) return { text: '', scanned: true }; throw e; });
           if (doc.sent) { p.sentDate = doc.saved; p.sentTime = doc.time; } else p.savedDate = doc.saved;
         }
         // A PDF goes as it is, so the AI also sees tables, stamps and signatures. Other files go as clean text.
