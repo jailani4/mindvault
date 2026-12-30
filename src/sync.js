@@ -33,7 +33,7 @@ window.MVSync = {
     onAuthStateChanged(auth, (u) => {
       stops.forEach((s) => s()); stops = [];
       user = u;
-      on.user(u ? { email: u.email, uid: u.uid } : null);
+      on.user(u ? { email: u.email, uid: u.uid, name: u.displayName || '' } : null);
       if (!u) return;
       const opts = { includeMetadataChanges: true };
       stops.push(onSnapshot(collection(db, 'users', u.uid, 'topics'), opts, (snap) => {

@@ -175,6 +175,7 @@
         />
       </div>
 
+      <div id="people-row" class="people-row hidden" role="group" aria-label="Show notes from one person"></div>
       <div id="cards-list" class="cards-list"></div>
     </main>
   </div>
@@ -272,12 +273,14 @@
 
       <div class="field-row">
         <div class="field">
-          <label for="gemini-model-select">Gemini Model</label>
+          <label for="gemini-model-select">AI model</label>
           <select id="gemini-model-select">
-            <option value="gemini-helium">gemini-helium (Recommended)</option>
-            <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Fastest)</option>
-            <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+            <option value="auto">Automatic (recommended)</option>
+            <option value="gemini-helium">Start with gemini-helium</option>
+            <option value="gemini-3.8-flash">Start with gemini-3.8-flash</option>
+            <option value="gemini-3.5-flash-lite">Start with gemini-3.5-flash-lite</option>
           </select>
+          <p class="field-help">Google gives each model its own free limit. When one is used up, MindVault goes on with the next one by itself.</p>
         </div>
         <div class="field">
           <label for="default-lang-input">Preferred Language(s)</label>
@@ -322,12 +325,12 @@
 
       <div class="field section">
         <h4>Backup</h4>
-        <p class="field-help">Import adds notes to what is already here. It never removes any.</p>
+        <p class="field-help">Import adds notes to what is already here. It never removes any. It takes a backup (.json) or a package that Claude made for you (.zip).</p>
         <div class="btn-row">
           <button class="secondary-btn" id="export-json-btn">Export backup</button>
           <button class="secondary-btn" id="import-json-trigger-btn">Import backup</button>
           <button class="secondary-btn" id="export-md-btn">Export as text (.md)</button>
-          <input type="file" id="import-json-input" class="hidden" accept=".json" />
+          <input type="file" id="import-json-input" class="hidden" accept=".json,.zip" />
         </div>
       </div>
 
@@ -371,6 +374,22 @@
       <div class="modal-foot">
         <button class="secondary-btn" data-close="settings-modal">Cancel</button>
         <button class="primary-btn" id="save-settings-btn">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: how much of a long WhatsApp chat to read -->
+  <div id="chat-modal" class="modal-backdrop keep hidden" role="dialog" aria-modal="true" aria-labelledby="chat-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 class="modal-title" id="chat-title">Chat</h3>
+        <button class="ghost-btn" data-chat-cancel>Cancel</button>
+      </div>
+      <p class="field-help" id="chat-info"></p>
+      <div id="chat-options"></div>
+      <div class="modal-foot">
+        <button class="secondary-btn" data-chat-cancel>Cancel</button>
+        <button class="primary-btn" id="chat-read-btn">Read</button>
       </div>
     </div>
   </div>

@@ -295,7 +295,117 @@
     return { text: out, whole: false };
   }
 
+  // ---- Free AI limits. Google counts per model, and the day starts again at midnight in California. ----
+  function nextReset(now = Date.now()) {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(now)).map((x) => [x.type, Number(x.value)]));
+    return now + (86400 - (parts.hour * 3600 + parts.minute * 60 + parts.second)) * 1000 + 60000;
+  }
+  // Reads Google's "too many requests" answer: is it for today, or only for a short moment?
+  function quotaRest(body, now = Date.now(), times = 0) {
+    let err = null;
+    try { err = JSON.parse(body).error; } catch { /* no details */ }
+    const details = Array.isArray(err && err.details) ? err.details : [];
+    const hit = details.flatMap((d) => d.violations || []);
+    if (hit.some((v) => /PerDay/i.test(v.quotaId || '') || String(v.quotaValue) === '0') || /per day|daily limit/i.test((err && err.message) || '')) return { until: nextReset(now), daily: true };
+    const sec = parseFloat(details.map((d) => d.retryDelay).find(Boolean));
+    return { until: now + (sec > 0 ? Math.min(sec + 1, 3600) : Math.min(60 * 2 ** times, 3600)) * 1000, daily: false };
+  }
+
+  // ---- People. "Mr. Sam", "Sam" and "Saam Al X" are one person; two people with the same first name are not. ----
+  const nameWords = (s) => normTitle(s).split(' ').filter((w) => w && !/^(mr|mrs|ms|miss|dr|eng|engr|sir|madam|adv|prof|sheikh)$/.test(w)).map((w) => w.replace(/(.)\1+/g, '$1'));
+  function peopleGroups(names) {
+    const count = new Map();
+    names.forEach((n) => { const k = String(n || '').trim(); if (k) count.set(k, (count.get(k) || 0) + 1); });
+    const list = [...count].map(([name, n]) => ({ name, n, words: nameWords(name) })).filter((x) => x.words.length).sort((a, b) => b.words.length - a.words.length || b.n - a.n || (a.name < b.name ? -1 : 1));
+    const groups = [];
+    list.forEach((x) => {
+      const fits = groups.filter((g) => x.words[0] === g.words[0] && x.words.every((w) => g.words.includes(w)));
+      const same = fits.find((g) => g.words.length === x.words.length) || (fits.length === 1 ? fits[0] : null);
+      if (same) { same.all.push(x); same.n += x.n; } else groups.push({ words: x.words, all: [x], n: x.n });
+    });
+    return groups.map((g) => ({ name: [...g.all].sort((a, b) => b.n - a.n || a.name.length - b.name.length)[0].name, names: g.all.map((x) => x.name), n: g.n })).sort((a, b) => b.n - a.n || (a.name < b.name ? -1 : 1));
+  }
+  // Is something still to be done or answered in this topic?
+  function isOpen(topic) {
+    const e = latest(topic);
+    if (!e) return false;
+    const rank = statusRank(e.status);
+    return rank < 5 && ((e.actions || []).some((a) => !a.done) || (rank >= 1 && rank <= 3));
+  }
+
+  // ---- WhatsApp chats ("Export chat"), from Android and iPhone ----
+  const STAMP = '(\\d{1,4})[/.-](\\d{1,2})[/.-](\\d{1,4}),?\\s+(\\d{1,2})[:.](\\d{2})(?:[:.]\\d{2})?\\s*([ap]\\.?\\s?m\\.?)?';
+  const ANDROID = new RegExp(`^${STAMP}\\s+[-\u2013]\\s+(.*)$`, 'i');
+  const IPHONE = new RegExp(`^\\[${STAMP}\\]\\s*(.*)$`, 'i');
+  function parseChat(text) {
+    const raw = [];
+    String(text).replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/[\u202f\u00a0]/g, ' ').split(/\r?\n/).forEach((l) => {
+      const m = l.match(ANDROID) || l.match(IPHONE);
+      if (m) raw.push({ d: [m[1], m[2], m[3]], h: Number(m[4]), min: m[5], ap: (m[6] || '').toLowerCase(), rest: m[7] });
+      else if (raw.length) raw[raw.length - 1].rest += `\n${l}`;
+    });
+    if (!raw.length) return [];
+    // 03/04 can be 3 April or 4 March. The whole chat shows which one it is.
+    const num = raw.map((r) => r.d.map(Number));
+    const make = (order) => num.map((d) => { const [y, m, dd] = order === 'ymd' ? d : order === 'dmy' ? [d[2], d[1], d[0]] : [d[2], d[0], d[1]]; return `${y < 100 ? 2000 + y : y}-${String(m).padStart(2, '0')}-${String(dd).padStart(2, '0')}`; });
+    const back = (days) => days.reduce((n, d, i) => n + (i && d < days[i - 1] ? 1 : 0) + (validDay(d) ? 0 : 1000), 0);
+    const today = localDay();
+    const late = (days) => days.filter((d) => d > today).length;
+    let days;
+    if (raw[0].d[0].length === 4) days = make('ymd');
+    else {
+      // Best proof: the date inside a WhatsApp file name. Then the order of the messages. Then the shorter time span, because days change faster than months.
+      const names = raw.map((r) => (/WA\d{4}|\d{4}-\d{2}-\d{2}/.test(r.rest.split('\n')[0]) ? dateFromFileName(r.rest.split('\n')[0]) : null));
+      const wrong = (list) => list.reduce((n, d, i) => n + (names[i] && Math.abs(Date.parse(names[i]) - Date.parse(d)) > 2 * 864e5 ? 1 : 0), 0);
+      const span = (list) => Date.parse(list[list.length - 1]) - Date.parse(list[0]) || 0;
+      const a = make('dmy'); const b = make('mdy');
+      const better = [[wrong(b), wrong(a)], [back(b) + late(b), back(a) + late(a)], [span(b), span(a)]].find(([x, y]) => x !== y);
+      days = better && better[0] < better[1] ? b : a;
+    }
+    const out = [];
+    raw.forEach((r, i) => {
+      const s = r.rest.match(/^([^:\n]{1,80}?):\s?([\s\S]*)$/);
+      if (!s || !validDay(days[i])) return; // notices such as "X joined"
+      let h = r.h; if (/^p/.test(r.ap) && h < 12) h += 12; if (/^a/.test(r.ap) && h === 12) h = 0;
+      let body = s[2].trim(); let file = null;
+      const at = body.match(/^<(?:attached|attachment):\s*([^>]+)>/i) || body.match(/^([^\n<>]+\.[a-z0-9]{2,5}) \([^)\n]*\)(?=\n|$)/i) || body.match(/<attached:\s*([^>]+)>/i);
+      if (at) { file = at[1].trim(); body = body.replace(at[0], '').trim(); }
+      if (/^(this message was deleted|you deleted this message|null)\.?$/i.test(body) && !file) return;
+      body = body.replace(/^<?(media|image|video|audio|document|sticker|gif)( file)? omitted>?$/i, '[a picture or file that is not in this export]').replace(/\s*<This message was edited>$/i, '');
+      if (!body && !file) return;
+      out.push({ day: days[i], time: `${String(h).padStart(2, '0')}:${r.min}`, from: s[1].trim(), text: body, file });
+    });
+    return out;
+  }
+  const stampOf = (m) => `${m.day} ${m.time}`;
+  // Only what came after the last import. `mark` = { at, n }: the last minute, and how many messages of that minute are known.
+  function newMessages(list, mark) {
+    if (!mark || !mark.at) return list;
+    let same = 0;
+    return list.filter((m) => { const s = stampOf(m); if (s === mark.at) { same += 1; return same > (mark.n || 0); } return s > mark.at; });
+  }
+  function chatMark(list) {
+    if (!list.length) return null;
+    const at = list.reduce((x, m) => (stampOf(m) > x ? stampOf(m) : x), '');
+    return { at, n: list.filter((m) => stampOf(m) === at).length };
+  }
+  // Pieces that are big enough to understand the talk and small enough for one request. Cuts at a pause if possible.
+  function chatPieces(list, { chars = 24000, files = 12, bytes = 11e6, sizeOf = () => 0 } = {}) {
+    const out = []; let cur = []; let c = 0; let f = 0; let b = 0;
+    const cut = () => { if (cur.length) out.push(cur); cur = []; c = 0; f = 0; b = 0; };
+    list.forEach((m) => {
+      const size = m.file ? sizeOf(m.file) : 0; const len = m.text.length + 40;
+      const full = c + len > chars || (size && (f + 1 > files || b + size > bytes));
+      const pause = c > chars * 0.75 && cur.length && cur[cur.length - 1].day !== m.day;
+      if (cur.length && (full || pause)) cut();
+      cur.push(m); c += len; if (size) { f += 1; b += size; }
+    });
+    cut();
+    return out;
+  }
+
   return {
+    nextReset, quotaRest, peopleGroups, isOpen, parseChat, newMessages, chatMark, chatPieces,
     CUT_MARK, toNumber, isTotalRow, sheetRows, calculate, searchWords, countHits, passages,
     uid, clock, localDay, validDay, dateFromFileName, resolveDate, statusRank, compareNewest, ranked, latest, older, alive,
     normTitle, stable, pickNewer, metaOf, mergeTopic, diffTopic, convertOldTopic, rescueSamples, toTopicList

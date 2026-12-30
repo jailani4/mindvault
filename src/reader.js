@@ -268,11 +268,24 @@ async function pdf(bytes) {
 }
 
 function zip(bytes) {
-  let n = 0;
-  const f = unzip(bytes, (name) => !/(^|\/)(__MACOSX|\.)|\/$/.test(name) && ++n <= 30);
+  // Other zips: 30 files. A WhatsApp chat or a MindVault package has one list and many files that belong to it.
+  let whole = false; let size = 0;
+  const skip = (name) => /(^|\/)(__MACOSX|\.)|\/$/.test(name);
+  try { unzipSync(bytes, { filter: (f) => { if (/(^|\/)(mindvault\.json|_chat\.txt|WhatsApp Chat[^/]*\.txt)$/i.test(f.name)) whole = true; return false; } }); } catch { fail('DAMAGED'); }
+  let n = 0; const max = whole ? 3000 : 30;
+  let f;
+  try {
+    f = unzipSync(bytes, { filter: (x) => {
+      if (skip(x.name)) return false;
+      n += 1;
+      if (n > max || (whole && x.originalSize > 60 * 1024 * 1024)) return false;
+      size += x.originalSize; if (size > (whole ? 400 : 150) * 1024 * 1024) fail('BIG');
+      return true;
+    } });
+  } catch (e) { if (e.code === 'BIG') throw e; fail('DAMAGED'); }
   const children = Object.entries(f).map(([name, data]) => ({ name: name.split('/').pop(), buffer: data.slice().buffer }));
   if (!children.length) fail('EMPTY');
-  return { text: '', children, more: Math.max(0, n - 30) };
+  return { text: '', children, more: Math.max(0, n - max) };
 }
 
 const plain = (b) => ({ text: tidy(decode(b)) });

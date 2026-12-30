@@ -28,6 +28,10 @@ News without a date never replaces dated news. A future date (a deadline or expi
 
 ## Adding things
 - Phone: record, paste, upload, or use **Share → MindVault** in WhatsApp and other apps (the app must be installed from Chrome).
+- Pictures and voice messages that are added together are read together, in one request, and sorted by subject.
+- WhatsApp chats: **Export chat**, then share or drop the .zip or .txt here. The app reads it as a conversation, takes dates and names from the messages, and next time reads only the new ones.
+- The buttons **From ...** show everything one person asked for, open things first.
+- AI limits: Google counts the free limit for each model. MindVault moves to the next model by itself. If all are used up, items wait safely and go on by themselves the next day.
 - Laptop: the same buttons, or drag files in, or copy a picture and press Ctrl+V.
 
 ## Space guard

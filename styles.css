@@ -1148,3 +1148,16 @@ body.dropping::after { content: 'Drop to add to MindVault'; position: fixed; ins
 .ask-sources .secondary-btn { text-align: left; white-space: normal; max-width: 100%; overflow-wrap: anywhere; font-size: 0.9375rem; }
 .full-text video { max-width: 100%; border-radius: var(--radius-sm); }
 .full-text .file-link { display: inline-flex; min-height: 44px; align-items: center; margin-bottom: 10px; }
+
+/* ---- People, chats, waiting list ---- */
+.people-row { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 6px; scrollbar-width: thin; }
+.person-chip { flex-shrink: 0; min-height: 44px; padding: 6px 16px; border: 1px solid var(--border-strong); border-radius: 22px; background: var(--surface); color: var(--ink); font-size: 1rem; font-weight: 500; }
+.person-chip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.person-chip .cat-count { margin-left: 6px; }
+.person-chip.active .cat-count { color: var(--accent); }
+.group-head { margin: 8px 0 0; font-size: 1.125rem; font-weight: 700; }
+.card-meta .from { font-weight: 700; color: var(--ink); }
+.waiting-item.main { border-style: solid; background: var(--accent-soft); }
+.full-text img + img { margin-top: 12px; }
+.full-text audio { display: block; width: 100%; margin-bottom: 10px; }
+#chat-options { display: flex; flex-direction: column; gap: 4px; }
