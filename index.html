@@ -8,6 +8,7 @@
   <title>MindVault — Always-Current Voice Memory</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="preconnect" href="https://generativelanguage.googleapis.com" crossorigin>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -137,18 +138,21 @@
           type="text"
           id="ask-input"
           class="ask-input"
-          placeholder="Ask my memory" aria-label="Ask my memory"
+          placeholder="Ask my memory" aria-label="Ask my memory" autocomplete="off" enterkeyhint="search"
         />
         <button class="primary-btn" id="ask-btn">Ask</button>
+        <div id="ask-hints" class="ask-hints hidden"></div>
       </div>
 
       <div id="ask-result" class="ask-result hidden">
         <div class="ask-result-head">
-          <span id="ask-result-title">Answer (Current Memory Only)</span>
+          <span id="ask-result-title">Answer</span>
           <button class="ghost-btn" id="ask-close-btn">Dismiss</button>
         </div>
         <div class="ask-result-body" id="ask-result-body" aria-live="polite"></div>
         <div class="ask-sources" id="ask-sources"></div>
+        <div class="ask-foot hidden" id="ask-foot"><button class="ghost-btn strong" id="ask-deep-btn">Look deeper</button><span id="ask-time"></span></div>
+        <div class="ask-notes" id="ask-notes"></div>
       </div>
 
       <div id="status-banner" class="banner info hidden">

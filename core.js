@@ -277,6 +277,84 @@
   function searchWords(q) {
     return [...new Set(String(q).toLowerCase().split(/[^\p{L}\p{N}./-]+/u).map((w) => w.replace(/^[./-]+|[./-]+$/g, '')).filter((w) => w && !STOP.has(w) && (w.length > 2 || /\d/.test(w))).map((w) => (/^[a-z]{5,}$/.test(w) ? w.replace(/(ing|ed|es|s)$/, '') : w)))];
   }
+  /* ---- Finding topics on the device, without the AI. ----
+     Understands other word endings, small typing mistakes, common other words (bill, invoice) and Urdu/Hindi filler words in English letters. */
+  const FILL = new Set([...STOP, ...'status update updates news happened happening happen going know want need find search see check info information details detail question regarding tell told say said ask asked get got when until till not no yes ok hi hello com www http https topic note notes kya hai hain ka ki ke ko kab kaise kaisa kahan kidhar kidher mera meri mere hum aap apna apne ye yeh yah wo woh vah batao bata bolo karo kar hua hui nahi nahin aur se me mai main par pe tha thi bhai sir anything something everything come came coming'.split(' ')]);
+  const OPEN_ASK = /\b(open|pending|to-?\s?do|todos?|tasks?|remaining|unfinished|baki|baaki|left to|waiting|not (?:done|finished)|(?:need|have|should) (?:to |i )*(?:do|finish)|what next|next steps?)\b/i;
+  const NEW_ASK = /\b(new|newest|recent|recently|today|yesterday|this week|latest news|aaj|kal)\b/i;
+  const SAME = [['bill', 'invoice', 'payment', 'paid', 'pay'], ['licence', 'license', 'subscription'], ['renew', 'renewal', 'expire', 'expiry', 'expired', 'end'], ['email', 'mail', 'mailbox', 'outlook'], ['365', 'm365', 'o365', 'office365', 'microsoft'], ['website', 'site', 'webpage'], ['camera', 'cctv', 'dvr', 'nvr'], ['laptop', 'computer', 'pc', 'macbook'], ['phone', 'mobile', 'telephone'], ['firewall', 'sophos'], ['internet', 'network', 'wifi', 'dns', 'router'], ['price', 'cost', 'quote', 'quotation', 'amount'], ['vacation', 'leave', 'holiday'], ['certificate', 'certification', 'exam'], ['screen', 'monitor'], ['server', 'azure', 'cloud'], ['newsletter', 'digest', 'campaign'], ['fake', 'copycat', 'scam'], ['staff', 'employee', 'user'], ['photo', 'picture', 'image']];
+  const stem = (w) => { let x = w === 'license' ? 'licence' : w; if (/^[a-z]{5,}$/.test(x)) x = x.replace(/(ings?|ed|es|s)$/, ''); return x; };
+  const FILL_STEM = new Set([...FILL].flatMap((w) => [w, stem(w)]));
+  const SAME_OF = new Map(); SAME.forEach((g) => { const list = [...new Set(g.map(stem))]; list.forEach((w) => SAME_OF.set(w, [...new Set([...(SAME_OF.get(w) || []), ...list.filter((x) => x !== w)])])); });
+  function terms(text) {
+    const low = String(text || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+    const out = low.split(/[^\p{L}\p{N}]+/u).filter((w) => w && (w.length > 1 || /\d/.test(w)));
+    (low.match(/[\p{L}\p{N}]+-[\p{L}\p{N}]+/gu) || []).forEach((w) => out.push(w.replace('-', ''))); // Wi-Fi = wifi, AZ-104 = az104
+    return out.map(stem);
+  }
+  // One letter wrong, missing, too much, or two letters changed over.
+  function near(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return false;
+    let p2 = null; let p = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i += 1) {
+      const c = [i]; let low = i;
+      for (let j = 1; j <= b.length; j += 1) {
+        c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (p2 && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) c[j] = Math.min(c[j], p2[j - 2] + 1);
+        low = Math.min(low, c[j]);
+      }
+      if (low > max) return false;
+      p2 = p; p = c;
+    }
+    return p[b.length] <= max;
+  }
+  const FIELD = { title: 6, now: 3, old: 1.6, text: 0.8 };
+  // One topic for the finder. fields: title, now (latest news), old (older news), text (full texts and file names).
+  function finderDoc(id, fields, extra = {}) {
+    const w = new Map();
+    Object.entries(FIELD).forEach(([f, k]) => { const n = new Map(); terms(fields[f]).forEach((t) => n.set(t, (n.get(t) || 0) + 1)); n.forEach((c, t) => w.set(t, (w.get(t) || 0) + (k * c * 2.2) / (c + 1.2))); });
+    return { id, w, titleWords: new Set(terms(fields.title)), ...extra };
+  }
+  function makeFinder(docs, people = []) {
+    const df = new Map(); docs.forEach((d) => d.w.forEach((_, t) => df.set(t, (df.get(t) || 0) + 1)));
+    const vocab = [...df.keys()];
+    const idf = (t) => Math.log(1 + docs.length / (df.get(t) || docs.length));
+    const names = people.map((name) => ({ name, words: nameWords(name) }));
+    function understand(q) {
+      const raw = terms(q).filter((w) => !FILL_STEM.has(w));
+      const who = names.filter((p) => raw.some((w) => w.length > 2 && p.words.some((n) => n === w.replace(/(.)\1+/g, '$1') || (n.length > 4 && near(n, w.replace(/(.)\1+/g, '$1'), 1))))).map((p) => p.name);
+      const isName = (w) => names.some((p) => who.includes(p.name) && p.words.some((n) => n === w.replace(/(.)\1+/g, '$1') || (n.length > 4 && near(n, w.replace(/(.)\1+/g, '$1'), 1))));
+      const open = OPEN_ASK.test(q); const recent = NEW_ASK.test(q);
+      const words = [...new Set(raw)].filter((w) => !isName(w) && !(open && /^(open|pend|pending|todo|task|remain|remaining|baki|baaki|left|wait|waiting|done|finish|finished|unfinish|next|step|do)$/.test(w)) && !(recent && /^(new|newest|recent|recently|today|yesterday|week|this|aaj|kal)$/.test(w)));
+      return { words, who, open, recent };
+    }
+    function expand(w) {
+      const out = new Map(); const add = (t, k) => { if (df.has(t) && (out.get(t) || 0) < k) out.set(t, k); };
+      add(w, 1);
+      if (w.length > 3 && !/^\d+$/.test(w)) vocab.forEach((v) => { if (v !== w && ((v.length > w.length && v.startsWith(w)) || (v.length > 3 && v.length >= w.length - 2 && w.startsWith(v)))) add(v, 0.75); });
+      (SAME_OF.get(w) || []).forEach((s) => add(s, 0.55));
+      if (![...out.values()].some((k) => k >= 0.75) && /^\p{L}{4,}$/u.test(w)) vocab.forEach((v) => { if (v.length > 3 && near(w, v, w.length > 7 ? 2 : 1)) { add(v, 0.7); (SAME_OF.get(v) || []).forEach((s) => add(s, 0.4)); } });
+      return out;
+    }
+    function find(q, limit = 8) {
+      const u = understand(q);
+      const list = u.words.map(expand);
+      const scored = docs.map((d) => {
+        let sum = 0; let hit = 0; let inTitle = 0;
+        list.forEach((e) => { let best = 0; let t1 = 0; e.forEach((k, t) => { const v = d.w.get(t); if (v) best = Math.max(best, k * v * idf(t)); if (d.titleWords.has(t)) t1 = Math.max(t1, k); }); if (best) { sum += best; hit += 1; } inTitle += t1; });
+        let score = list.length ? sum * (0.35 + 0.65 * (hit / list.length)) * (1 + 0.5 * (inTitle / list.length)) : 0;
+        if (u.who.length) { const has = u.who.some((n) => (d.people || []).includes(n)); if (list.length) score *= has ? 1.25 : 1; else score = has ? 1 : 0; }
+        if (!list.length && !u.who.length && (u.open || u.recent)) score = 1;
+        if (u.open && !d.open) score *= list.length ? 0.8 : 0;
+        return { id: d.id, score, day: d.day || '' };
+      }).filter((x) => x.score > 0);
+      const plain = !list.length;
+      scored.sort((a, b) => (plain ? 0 : b.score - a.score) || (a.day < b.day ? 1 : a.day > b.day ? -1 : 0) || (a.id < b.id ? -1 : 1));
+      const top = scored.length && !plain ? scored[0].score : 0;
+      return { ...u, plain, hits: scored.filter((x) => plain || x.score >= top * 0.18).slice(0, limit), words: u.words, all: [...new Set(list.flatMap((e) => [...e.keys()]))] };
+    }
+    return { find };
+  }
   function countHits(text, words) { const low = String(text).toLowerCase(); return words.reduce((n, w) => n + (low.includes(w) ? 1 + (/\d/.test(w) ? 2 : 0) : 0), 0); }
   function passages(text, words, room) {
     if (text.length <= room) return { text, whole: true };
@@ -418,7 +496,7 @@
 
   return {
     nextReset, quotaRest, peopleGroups, sameCategory, isOpen, parseChat, newMessages, chatMark, chatPieces,
-    CUT_MARK, toNumber, isTotalRow, sheetRows, calculate, searchWords, countHits, passages,
+    CUT_MARK, toNumber, isTotalRow, sheetRows, calculate, searchWords, countHits, passages, finderDoc, makeFinder,
     uid, clock, localDay, validDay, dateFromFileName, resolveDate, statusRank, compareNewest, ranked, latest, older, alive,
     normTitle, stable, pickNewer, metaOf, mergeTopic, diffTopic, convertOldTopic, rescueSamples, toTopicList
   };

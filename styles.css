@@ -1161,3 +1161,24 @@ body.dropping::after { content: 'Drop to add to MindVault'; position: fixed; ins
 .full-text img + img { margin-top: 12px; }
 .full-text audio { display: block; width: 100%; margin-bottom: 10px; }
 #chat-options { display: flex; flex-direction: column; gap: 4px; }
+
+/* Ask: hints while typing, notes at once, the answer above them */
+.ask-bar { position: relative; scroll-margin-top: 144px; }
+.ask-hints { position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 30; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-md); overflow: hidden; }
+.ask-hints button { display: block; width: 100%; text-align: left; padding: 11px 14px; min-height: 48px; border-bottom: 1px solid var(--border); font-size: 1rem; line-height: 1.35; }
+.ask-hints button:last-child { border-bottom: 0; }
+.ask-hints button:hover, .ask-hints button:focus-visible { background: var(--accent-soft); }
+.ask-hints strong { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.ask-hints span { color: var(--ink-muted); font-size: 0.9375rem; }
+.ask-result-body { overflow-wrap: anywhere; }
+.ask-result-body.busy { opacity: 0.7; }
+.ask-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; font-size: 0.9375rem; color: var(--ink-muted); }
+.ask-notes:not(:empty) { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.ask-notes h4 { font-size: 0.9375rem; font-weight: 600; color: var(--ink-muted); margin: 0 0 8px; }
+.found { padding: 8px 0; }
+.found + .found { border-top: 1px solid var(--border); }
+.found-title { display: block; text-align: left; font-size: 1.0625rem; font-weight: 600; line-height: 1.35; padding: 4px 0; min-height: 32px; overflow-wrap: anywhere; color: var(--accent); }
+.found-meta { font-size: 0.9375rem; color: var(--ink-muted); }
+.found p { margin: 4px 0 0; font-size: 1rem; line-height: 1.5; }
+.found p:empty { display: none; }
+.found ul { margin: 6px 0 0; padding-left: 20px; font-size: 1rem; line-height: 1.5; list-style: disc; }
