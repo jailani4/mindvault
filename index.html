@@ -86,6 +86,36 @@
 
   <!-- Main Workspace -->
   <div class="app-shell hidden" id="app-shell">
+    <!-- Ask first -->
+    <section class="ask-home" aria-label="Ask">
+      <div class="ask-bar">
+        <input
+          type="text"
+          id="ask-input"
+          class="ask-input"
+          placeholder="Ask my memory" aria-label="Ask my memory" autocomplete="off" enterkeyhint="search"
+        />
+        <button class="mic-btn hidden" id="ask-mic" aria-label="Ask with your voice" title="Ask with your voice"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+        <button class="primary-btn" id="ask-btn">Ask</button>
+        <div id="ask-hints" class="ask-hints hidden"></div>
+      </div>
+
+      <div id="ask-result" class="ask-result hidden">
+        <div class="ask-result-head">
+          <span id="ask-result-title">Answer</span>
+          <button class="ghost-btn" id="ask-close-btn">Close</button>
+        </div>
+        <div id="ask-answer" class="ask-answer" aria-live="polite"></div>
+        <div id="ask-tools" class="ask-tools"></div>
+        <div id="ask-ai" class="ask-ai hidden">
+          <h4>In the words of the AI</h4>
+          <div class="ask-result-body" id="ask-result-body" aria-live="polite"></div>
+          <div class="ask-sources" id="ask-sources"></div>
+          <div class="ask-foot hidden" id="ask-foot"><button class="ghost-btn strong" id="ask-deep-btn">Look deeper</button><span id="ask-time"></span></div>
+        </div>
+      </div>
+    </section>
+
     <!-- Sidebar: Capture & Flexible Categories -->
     <aside class="sidebar">
       <section class="panel" aria-label="Capture Voice or Files">
@@ -133,28 +163,6 @@
 
     <!-- Main Column: Ask Bar + Active Topic Cards -->
     <main class="main-col">
-      <div class="ask-bar">
-        <input
-          type="text"
-          id="ask-input"
-          class="ask-input"
-          placeholder="Ask my memory" aria-label="Ask my memory" autocomplete="off" enterkeyhint="search"
-        />
-        <button class="primary-btn" id="ask-btn">Ask</button>
-        <div id="ask-hints" class="ask-hints hidden"></div>
-      </div>
-
-      <div id="ask-result" class="ask-result hidden">
-        <div class="ask-result-head">
-          <span id="ask-result-title">Answer</span>
-          <button class="ghost-btn" id="ask-close-btn">Dismiss</button>
-        </div>
-        <div class="ask-result-body" id="ask-result-body" aria-live="polite"></div>
-        <div class="ask-sources" id="ask-sources"></div>
-        <div class="ask-foot hidden" id="ask-foot"><button class="ghost-btn strong" id="ask-deep-btn">Look deeper</button><span id="ask-time"></span></div>
-        <div class="ask-notes" id="ask-notes"></div>
-      </div>
-
       <div id="status-banner" class="banner info hidden">
         <span id="status-banner-text" role="status"></span>
         <span class="banner-btns">
@@ -167,8 +175,11 @@
       <div id="twin-bar" class="banner warn hidden"></div>
       <div id="check-bar" class="banner warn hidden"></div>
 
+      <div id="home-list" class="home-list"></div>
+
       <div class="brief-bar">
         <div>
+          <button class="text-link" id="home-btn">← Home</button>
           <h2 class="brief-title" id="brief-title">Office • All Topics</h2>
           <button class="text-link" id="copy-list-btn">Copy this list for Claude</button>
         </div>
@@ -300,9 +311,16 @@
           <button class="primary-btn hidden" id="sync-signin-btn">Sign in with Google</button>
           <button class="secondary-btn hidden" id="sync-signout-btn">Sign out</button>
         </div>
+        <label for="originals-select">New recordings, pictures and files</label>
+        <select id="originals-select">
+          <option value="text">Keep only the text</option>
+          <option value="keep">Keep the original too</option>
+        </select>
+        <p class="field-help">Only the text: the full words and the summary stay for good, on every device. The original stays 7 days on the device where you added it, then it is deleted. "Keep the original" on a note saves a single file.</p>
         <div id="space-box" class="space-box hidden">
           <div class="space-meter" role="img" id="space-meter"><span id="space-fill"></span></div>
-          <label for="file-days-select">Keep recordings and pictures in the cloud for</label>
+          <div id="file-days-box">
+          <label for="file-days-select">Keep originals in the cloud for</label>
           <select id="file-days-select">
             <option value="30">1 month</option>
             <option value="90">3 months</option>
@@ -310,6 +328,7 @@
             <option value="0">Always</option>
           </select>
           <p class="field-help">After that they stay only on a device that already has them. Text and transcripts are kept on every device. Use "Keep" on a note for files you always want everywhere.</p>
+          </div>
         </div>
       </div>
 

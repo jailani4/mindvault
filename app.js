@@ -109,7 +109,7 @@
 
   let state = loadState();
   const ui = {
-    space: 'office', categoryId: 'all', filter: '', mode: 'thought', open: {}, dateEdit: null, onlyCheck: false, person: '', allWaiting: false, rest: null,
+    space: 'office', categoryId: 'all', filter: '', mode: 'thought', open: {}, dateEdit: null, onlyCheck: false, person: '', allWaiting: false, rest: null, view: window.MV_VIEW || 'home', allOpen: false, shown: null,
     refused: [], recorder: null, chunks: [], recordStart: 0, timerId: null, wake: null, busy: false
   };
   const cloud = { api: null, user: null, status: 'off', ready: false, resetKnown: false, topics: new Map(), categories: null, files: null, filesFresh: false, prefs: null, sending: new Set() };
@@ -207,6 +207,7 @@
     $('space-meter').classList.toggle('high', pct >= 70);
     $('space-meter').setAttribute('aria-label', `${Math.round(pct)}% of the free space is used`);
     $('file-days-select').value = String(state.prefs.fileDays);
+    $('file-days-box').classList.toggle('hidden', textOnly() && !cloud.files.size);
   }
 
   function filesHelp() {
@@ -263,7 +264,7 @@
     return `<div class="entry-tools">
       ${e.audioClipId ? btn('play', '▶ Play recording') : ''}
       ${e.hasText || e.fileId || e.moreFiles ? btn('text', fileIds(e).length > 1 ? `See originals (${fileIds(e).length})` : e.fileId ? 'See original' : 'Full text') : ''}
-      ${fileIds(e).length ? btn('keep', e.keepFile ? '★ Kept' : '☆ Keep').replace('ghost-btn', e.keepFile ? 'ghost-btn kept' : 'ghost-btn') : ''}
+      ${fileIds(e).length ? btn('keep', e.keepFile ? '★ Kept' : e.temp ? '☆ Keep the original' : '☆ Keep').replace('ghost-btn', e.keepFile ? 'ghost-btn kept' : 'ghost-btn') : ''}
       ${isLatest ? '' : btn('pin', 'Make latest')}
       ${ui.dateEdit === e.id ? '' : btn('edit-date', 'Change date')}
       ${isLatest ? '' : btn('split', 'Not this topic')}
@@ -300,7 +301,8 @@
         <div class="badges">${t.isSample ? '<span class="badge badge-sample">Sample</span>' : ''}${e.status ? `<span class="badge badge-status">${escapeHtml(e.status)}</span>` : ''}<span class="badge badge-current">Latest</span></div>
       </div>
       ${dateBox(t, e)}
-      <p class="card-summary">${escapeHtml(e.summary)}</p>
+      <p class="card-summary">${escapeHtml(e.now || e.summary)}</p>
+      ${e.now && e.now !== e.summary ? `<p class="card-change"><span class="sub-heading">Newest change</span> ${escapeHtml(e.summary)}</p>` : ''}
       ${decisionList(e)}${todoList(t, e)}
       ${entryTools(t, e, true)}
       <div class="card-footer">
@@ -358,7 +360,7 @@
       .filter((t) => {
         if (!q) return true;
         const e = C.latest(t);
-        return [t.title, e.summary, e.status, e.source, ...(e.people || []), ...(e.decisions || []), ...(e.actions || []).map((a) => a.text)].join(' ').toLowerCase().includes(q);
+        return [t.title, e.now, e.summary, e.status, e.source, ...(e.people || []), ...(e.decisions || []), ...(e.actions || []).map((a) => a.text)].join(' ').toLowerCase().includes(q);
       })
       .sort((a, b) => (who ? C.isOpen(b) - C.isOpen(a) : 0) || C.compareNewest(C.latest(a), C.latest(b)));
   }
@@ -387,6 +389,8 @@
     const spaceLabel = { office: 'Office', personal: 'Personal', to_sort: 'To Sort' }[ui.space];
     $('brief-title').textContent = ui.onlyCheck ? 'Notes that need a date' : who ? `From ${who.name}` : ui.space === 'to_sort' ? spaceLabel : `${spaceLabel} • ${ui.categoryId === 'all' ? 'All topics' : categoryName(ui.space, ui.categoryId)}`;
 
+    renderHome(all);
+    if (ui.shown && ui.shown.kind !== 'none') drawAnswer();
     renderWaiting();
     const nCheck = all.filter(needsCheck).length;
     if (!nCheck) ui.onlyCheck = false;
@@ -405,6 +409,18 @@
     const head = (i) => (!who ? '' : i === 0 && open ? `<h3 class="group-head">Open (${open})</h3>` : i === open ? `<h3 class="group-head">Finished or for information (${list.length - open})</h3>` : '');
     $('cards-list').innerHTML = list.length ? list.map((t, i) => head(i) + cardHtml(t, groups)).join('')
       : `<div class="empty-state"><h3>${ui.filter ? 'Nothing matches your filter' : 'Nothing here yet'}</h3><p>Tap Record, Paste Text or Upload to add something.</p></div>`;
+  }
+
+  // Home: ask, add, and what is still open. Everything else is behind "All topics".
+  function renderHome(all) {
+    const home = ui.view === 'home' && !ui.onlyCheck;
+    document.body.classList.toggle('home', home);
+    const mine = all.filter((t) => !t.isSample);
+    const open = mine.filter(C.isOpen).sort((a, b) => C.compareNewest(C.latest(a), C.latest(b)));
+    const sort = all.filter((t) => t.space === 'to_sort').length;
+    const rows = ui.allOpen ? open : open.slice(0, 6);
+    $('home-list').innerHTML = `${open.length ? `<h2 class="home-title">Still open (${open.length})</h2>${rows.map((t) => { const e = C.latest(t); const todo = (e.actions || []).find((a) => !a.done); return `<button class="home-row" data-show="${escapeHtml(t.id)}"><strong>${escapeHtml(t.title)}</strong><span>${escapeHtml(todo ? todo.text : e.summary)}</span></button>`; }).join('')}${open.length > 6 ? `<button class="text-link" data-more="1">${ui.allOpen ? 'Show fewer' : `Show all ${open.length}`}</button>` : ''}` : mine.length ? '<p class="home-none">Nothing is open. Ask anything above.</p>' : '<p class="home-none">Nothing here yet. Record, paste or upload something, then ask for it above.</p>'}
+      <button class="secondary-btn home-all" data-all="1">All topics (${all.length})${sort ? `, ${sort} to sort` : ''}</button>`;
   }
 
   function renderWaiting() {
@@ -467,8 +483,15 @@
       audioClipId: sound ? sound.fileId : null, fileId: main ? main.fileId : null, fileType: main ? main.mime || null : null, ...((main || sound)?.name ? { fileName: (main || sound).name } : {}),
       ...(more.length ? { moreFiles: more } : {}), ...(who.length ? { people: who } : {}), hasText: Boolean(original)
     });
+    if (textOnly() && fileIds(entry).length) entry.temp = true; // the original goes after some days, the text stays
+    if (before && item.change === 'small') entry.minor = true;
     topic.entries[entry.id] = entry;
     const now = C.latest(topic);
+    // The current text. It is complete only if the AI saw the old one. Else the old one is shown below the news.
+    const full = String(item.now || '').trim().slice(0, 1600);
+    const sees = full && (!before || (known && known.has(topic.id)));
+    if (sees && now.id === entry.id) { entry.now = full; known?.add(topic.id); }
+    else { delete entry.minor; if (sees && (!entry.eventDate || entry.needsCheck)) entry.now = full; } // it counts as soon as the date is known and it is the newest
     // The AI saw only the title of this older topic, so what was still open or decided there is carried over here.
     if (before && known && !known.has(topic.id) && now.id === entry.id && C.statusRank(entry.status) < 5) {
       const has = new Set(entry.actions.map((x) => C.normTitle(x.text)));
@@ -506,17 +529,26 @@
   // The owner's own name, so the AI never lists the owner as the person who asked.
   const myName = () => state.prefs.myName || (cloud.user && cloud.user.name) || '';
   // The newest topics go to the AI in full. Older ones only by title, unless the text itself speaks about them. This keeps every request small.
-  function topicList(p, text) {
+  function nowText(t) {
+    const n = C.nowOf(t);
+    return n.before ? `${n.text} (News since then is above. Before it, ${n.before.entry.eventDate || 'no date'}: ${n.before.text})` : n.text;
+  }
+  async function topicList(p, text) {
     const all = liveTopics().filter((t) => !t.isSample).sort((a, b) => C.compareNewest(C.latest(a), C.latest(b)));
-    const words = new Set(C.searchWords(`${text || ''} ${p.caption || ''}`.slice(0, 60000)));
-    const full = new Set(all.slice(0, 40));
-    if (words.size) all.slice(40).map((t) => [C.searchWords(t.title).filter((w) => words.has(w)).length, t]).filter(([n]) => n).sort((a, b) => b[0] - a[0]).slice(0, 40).forEach(([, t]) => full.add(t));
+    const said = `${p.caption || ''} ${text || ''}`.trim();
+    const full = new Set(all.slice(0, said ? 15 : 25));
+    if (said) {
+      const words = new Set(C.searchWords(said.slice(0, 60000)));
+      all.map((t) => [C.searchWords(t.title).filter((w) => words.has(w)).length, t]).filter(([n]) => n).sort((a, b) => b[0] - a[0]).slice(0, 25).forEach(([, t]) => full.add(t));
+      const f = await getFinder().catch(() => null);
+      f?.find(said.slice(0, 1200), 12).hits.forEach((h) => { const t = topicById(h.id); if (t && C.alive(t)) full.add(t); });
+    }
     const groups = people();
     const list = all.filter((t) => full.has(t)).map((t) => {
       const e = C.latest(t);
-      return { id: t.id, space: t.space, categoryId: t.categoryId, title: t.title, latestDate: e.eventDate, latestStatus: e.status, latestSummary: e.summary.slice(0, 220), ...(from(e, groups) ? { people: from(e, groups) } : {}), ...(filesOf(t).length ? { files: filesOf(t) } : {}), ...(e.decisions.length ? { decisions: e.decisions } : {}), ...(e.actions.some((a) => !a.done) ? { openToDos: e.actions.filter((a) => !a.done).map((a) => a.text) } : {}) };
+      return { id: t.id, space: t.space, categoryId: t.categoryId, title: t.title, latestDate: e.eventDate, latestStatus: e.status, now: nowText(t), ...(from(e, groups) ? { people: from(e, groups) } : {}), ...(filesOf(t).length ? { files: filesOf(t) } : {}), ...(e.decisions.length ? { decisions: e.decisions } : {}), ...(e.actions.some((a) => !a.done) ? { openToDos: e.actions.filter((a) => !a.done).map((a) => a.text) } : {}) };
     });
-    return { list, titles: all.filter((t) => !full.has(t)).slice(0, 600).map((t) => `${t.id} | ${t.title}`), known: new Set([...full].map((t) => t.id)), groups };
+    return { list, titles: all.filter((t) => !full.has(t)).slice(0, 600).map((t, i) => `${t.id} | ${t.title}${i < 150 ? ` | ${nowText(t).slice(0, 90)}` : ''}`), known: new Set([...full].map((t) => t.id)), groups };
   }
 
   function buildPrompt(p, doc, ctx) {
@@ -537,7 +569,7 @@ ${JSON.stringify({ office: cats('office'), personal: cats('personal') })}
 
 EXISTING TOPICS:
 ${JSON.stringify(ctx.list)}
-${ctx.titles.length ? `OLDER TOPICS (id | title):\n${ctx.titles.join('\n')}\n` : ''}${ctx.groups.length ? `KNOWN PEOPLE (use the same spelling for the same person): ${JSON.stringify(ctx.groups.slice(0, 40).map((g) => g.name))}\n` : ''}
+${ctx.titles.length ? `OTHER TOPICS (id | title | first words):\n${ctx.titles.join('\n')}\n` : ''}${ctx.groups.length ? `KNOWN PEOPLE (use the same spelling for the same person): ${JSON.stringify(ctx.groups.slice(0, 40).map((g) => g.name))}\n` : ''}
 DATES. The app orders news by date, so never invent one:
 - newsDate = the day this news was said, written or happened. It is NOT a deadline, expiry, appointment or any future date mentioned in it.
 - dateConfidence "exact": the content itself shows the date (message time stamp, email date, letter date, "on 10 December"). If the year is missing use the most recent past one.
@@ -556,9 +588,11 @@ TOPICS:
 - A title names the matter, never a person or a file. Good: "Microsoft 365 migration". Not good: "Message from Sam", "Screenshot".
 - decisions and actions: the complete list that is valid as of this news. Keep still valid ones from the existing topic, leave out any that this news cancels or replaces.
 - Copy reference numbers, file numbers, amounts and names exactly.
+- now: the complete text of what is true about this topic after this news, 1 to 6 short sentences, most important first. The person reads only this when asking about the topic. Take "now" of the existing topic, keep everything that is still true (amounts, dates, numbers, names, what is still open), change what this news changes, and drop what is over. Give the date of the newest change. If this news is older than the existing topic, still write "now" as of today.
+- change: "new" if this news changes something that the person may want to look back at later (a decision, status, price, date, person, result). "small" if it only adds a detail, corrects a word, or repeats what is already known.
 
 Return only JSON:
-{${p.kind === 'chat' ? '' : p.kind === 'bundle' ? '"transcripts":["for each file, in order: all readable text or every spoken word"],\n' : `"transcript":"${p.kind === 'audio' ? 'the full word for word transcript' : p.kind !== 'file' || (doc && !doc.scanned) ? 'empty string' : /^video\//.test(p.mime) ? 'everything that is said, word for word, and any text that is shown' : 'all readable text, for up to 20 pages'}",\n`}"items":[{"space":"office|personal|to_sort","categoryId":"","existingTopicId":null,"title":"short topic name",${p.kind === 'chat' ? '"messages":[1,2],' : `${many ? '"files":[1],' : ''}"newsDate":"YYYY-MM-DD or null","newsTime":"HH:MM or null","dateConfidence":"exact|guess|none",`}"status":"Request|Quote|Pending|In Progress|Approved|Completed|Cancelled|Note","summary":"1 to 3 clear sentences with exact numbers, names and dates","people":[],"decisions":[],"actions":[]}]}`;
+{${p.kind === 'chat' ? '' : p.kind === 'bundle' ? '"transcripts":["for each file, in order: all readable text or every spoken word. For a photo without text: what it shows"],\n' : `"transcript":"${p.kind === 'audio' ? 'the full word for word transcript' : p.kind !== 'file' || (doc && !doc.scanned) ? 'empty string' : /^video\//.test(p.mime) ? 'everything that is said, word for word, and any text that is shown' : 'all readable text, for up to 20 pages. For a photo without text: one or two sentences that say exactly what it shows'}",\n`}"items":[{"space":"office|personal|to_sort","categoryId":"","existingTopicId":null,"title":"short topic name",${p.kind === 'chat' ? '"messages":[1,2],' : `${many ? '"files":[1],' : ''}"newsDate":"YYYY-MM-DD or null","newsTime":"HH:MM or null","dateConfidence":"exact|guess|none",`}"status":"Request|Quote|Pending|In Progress|Approved|Completed|Cancelled|Note","summary":"1 to 3 clear sentences with exact numbers, names and dates","now":"what is true now, complete","change":"new|small","people":[],"decisions":[],"actions":[]}]}`;
   }
   const BUNDLE_RULES = (p) => `These ${p.files.length} files were added together: ${p.files.map((f, i) => `FILE ${i + 1} is ${JSON.stringify(f.name)}`).join(', ')}. They often belong together: pictures of one chat, pages of one document, voice messages that answer each other. Look at all of them first, in order.
 Return one item for each separate subject, NOT one for each file. "files" lists the numbers of all files that the item is based on. Every file belongs to at least one item. A summary may have up to 6 sentences if it joins several files.`;
@@ -570,6 +604,7 @@ Read it as a conversation: who asked for what, what was answered, what was decid
 - Start the summary with who asked or said it. status "Pending" or "Request": an answer or work is still missing. "Completed": the chat shows that it is done.
 - actions: only what the owner of this app still has to do after the last message of the item.`;
 
+  const textOnly = () => (window.MV_ORIGINALS || state.prefs.originals || 'text') === 'text';
   const namesOf = (e) => [e.fileName, ...(e.moreFiles || []).map((f) => f.name)].filter(Boolean);
   const filesOf = (t) => [...new Set(C.ranked(t).flatMap(namesOf))].slice(0, 5);
   function parseJson(raw) {
@@ -786,6 +821,32 @@ Read it as a conversation: who asked for what, what was answered, what was decid
   const messageLine = (m, i) => `#${i + 1} [${m.day} ${m.time}] ${m.from}: ${m.text}${m.file ? `${m.text ? ' ' : ''}[file ${m.file}]` : ''}`;
 
   // Several pictures or voice messages, or a piece of a chat: one request for all of them.
+  // The news belongs to a topic of which the AI saw only the title. One small request joins it with the current text of that topic.
+  async function joinWithTopic(item, known) {
+    const t = item.existingTopicId && topicById(item.existingTopicId);
+    if (!t || t.isSample || !known || known.has(t.id) || !C.alive(t)) return;
+    const e = C.latest(t);
+    try {
+      const res = parseJson(await callGemini([{ text: `One person's private notes have one current text for each topic. Join the news with it.
+Return only JSON {"now":"","change":"new|small","decisions":[],"actions":[]}.
+- now: what is true after the news, complete, 1 to 6 short sentences, most important first. Keep everything that is still true (amounts, dates, numbers, names, what is still open), change what the news changes, drop what is over. Never guess.
+- change: "new" if a decision, status, price, date, person or result changed. "small" for a detail or a repeat.
+- decisions and actions: the complete lists that are valid now.
+
+TOPIC: ${t.title}
+CURRENT TEXT (${e.eventDate || 'no date'}, ${e.status || ''}): ${nowText(t)}
+DECISIONS: ${JSON.stringify(e.decisions)}
+STILL TO DO: ${JSON.stringify(e.actions.filter((a) => !a.done).map((a) => a.text))}
+
+NEWS (${item.newsDate || C.localDay()}, ${item.status || ''}): ${item.summary}
+DECISIONS IN THE NEWS: ${JSON.stringify(item.decisions || [])}
+TO DO IN THE NEWS: ${JSON.stringify(item.actions || [])}` }], 'ask', { ms: 30000, light: true }));
+      if (!res || !String(res.now || '').trim()) return;
+      Object.assign(item, { now: res.now, change: res.change, ...(Array.isArray(res.decisions) ? { decisions: res.decisions } : {}), ...(Array.isArray(res.actions) ? { actions: res.actions } : {}) });
+      known.add(t.id);
+    } catch { /* The news is saved anyway. The old text is then shown below it. */ }
+  }
+
   async function processMany(p) {
     const parts = []; const left = []; const docs = {};
     const talk = p.kind === 'chat' ? JSON.parse((await getFile('texts', p.id))?.text || 'null') : null;
@@ -809,7 +870,7 @@ Read it as a conversation: who asked for what, what was answered, what was decid
       total += x.size;
       parts.push({ text: `${label}:` }, x.part);
     }
-    const ctx = topicList(p, talk ? talk.messages.map((m) => m.text).join(' ') : '');
+    const ctx = await topicList(p, talk ? talk.messages.map((m) => m.text).join(' ') : '');
     parts.unshift({ text: buildPrompt(p, null, ctx) });
     const parsed = parseJson(await callGemini(parts));
     if (!parsed) throw new AppError('AI', 'The AI answer was cut off. It is saved here. Tap Try again.');
@@ -819,6 +880,7 @@ Read it as a conversation: who asked for what, what was answered, what was decid
     const outcomes = [];
     const add = async (item, q, files, original) => {
       files.forEach((f) => placed.add(f.fileId));
+      await joinWithTopic(item, ctx.known);
       const o = addItem(item, { ...q, attach: files.map((f) => ({ fileId: f.fileId, name: f.name, mime: f.mime, audio: f.mime.startsWith('audio/') })) }, original, ctx.known);
       await keepOriginal(o.entry, original);
       outcomes.push(o);
@@ -879,7 +941,7 @@ Read it as a conversation: who asked for what, what was answered, what was decid
           parts.push(x.part);
         }
       }
-      const ctx = topicList(p, p.text || (doc && doc.text) || '');
+      const ctx = await topicList(p, p.text || (doc && doc.text) || '');
       known = ctx.known;
       parts.unshift({ text: buildPrompt(p, doc, ctx) });
       parsed = parseJson(await callGemini(parts, p.mode === 'meeting' || p.ext || (p.text || '').length > 6000 ? 'best' : 'quick'));
@@ -888,7 +950,8 @@ Read it as a conversation: who asked for what, what was answered, what was decid
     const items = (Array.isArray(parsed.items) ? parsed.items : []).filter((i) => i && (i.summary || i.title));
     if (!items.length) throw new AppError('EMPTY', 'The AI found nothing to note in this. You can play it, try again or delete it.');
     const original = p.text || (doc && doc.text) || String(parsed.transcript || '');
-    const outcomes = items.map((i) => addItem(i, p, original, known));
+    const outcomes = [];
+    for (const i of items) { await joinWithTopic(i, known); outcomes.push(addItem(i, p, original, known)); }
     for (const o of outcomes) await keepOriginal(o.entry, original);
     return outcomes;
   }
@@ -951,7 +1014,8 @@ Read it as a conversation: who asked for what, what was answered, what was decid
       if (!ui.person || !done.some((x) => (x.entry.people || []).length)) { ui.person = ''; ui.space = o.topic.space; ui.categoryId = done.length === 1 && o.topic.space !== 'to_sort' ? o.topic.categoryId : 'all'; }
       if (done.length === 1 && o.kind === 'older') ui.open[o.topic.id] = true;
       render();
-      showBanner(describe(done) + (failed ? ` ${failed} could not be read and ${failed === 1 ? 'is' : 'are'} waiting above the list.` : '') + later, failed || done.some((x) => x.entry.needsCheck || x.kind === 'older') ? 'warn' : 'ok');
+      const one = done.length && done.every((x) => x.topic === done[0].topic) ? done[0].topic : null;
+      showBanner(describe(done) + (failed ? ` ${failed} could not be read and ${failed === 1 ? 'is' : 'are'} waiting above the list.` : '') + later, failed || done.some((x) => x.entry.needsCheck || x.kind === 'older') ? 'warn' : 'ok', one ? { label: 'Show', run: () => { hideBanner(); showTopic(one.id); } } : null);
     } else if (later) showBanner(`Saved.${later}`, 'info');
     else if (failed) showBanner(state.pending.find((p) => p.status === 'failed').error, 'warn');
     else if (read && nothing === read) showBanner('Read. There was nothing to note in it, only small talk.', 'ok');
@@ -1229,7 +1293,13 @@ Read it as a conversation: who asked for what, what was answered, what was decid
       if (!(await getFile('clips', f.id).catch(() => null))) await putFile('clips', f.id, new Blob([blob], { type: f.type || '' }));
     }
     for (const [id, text] of Object.entries(pack.texts || {})) if (!(await getFile('texts', id).catch(() => null))) await putFile('texts', id, { text: String(text), sent: false });
-    importBackup(pack, missing ? ` ${missing} files were missing in the package.` : list.length ? ` ${list.length} pictures and files came with them.` : '');
+    if (pack.topics.length || !pack.nows) importBackup(pack, missing ? ` ${missing} files were missing in the package.` : list.length ? ` ${list.length} pictures and files came with them.` : '');
+    let nows = 0;
+    Object.entries(pack.nows || {}).forEach(([id, text]) => {
+      const t = topicById(id); const e = t && C.alive(t) && (C.ranked(t).find((x) => x.id === (pack.nowAt || {})[id]) || null);
+      if (e && !e.now && typeof text === 'string') { e.now = text.slice(0, 1600); touch(e); nows += 1; }
+    });
+    if (nows) { saveState(); render(); showBanner(`Import finished: ${nows} topics have their current text now. Nothing was removed.`, 'ok'); }
     const chats = Object.fromEntries(Object.entries(pack.chats || {}).map(([name, m]) => [chatKey(name), { ...m, set: Date.now() }]));
     if (Object.keys(chats).length || pack.myName) savePrefs({ ...(pack.myName && !state.prefs.myName ? { myName: pack.myName } : {}), chats: { ...(state.prefs.chats || {}), ...chats } });
     if (cloud.user && cloud.ready) sendWaitingTexts();
@@ -1264,7 +1334,7 @@ Read it as a conversation: who asked for what, what was answered, what was decid
     if (blob) await putFile('clips', id, blob).catch(() => {});
     return blob;
   }
-  const notHere = (id) => (cloud.files?.get(id)?.removed ? 'This file is no longer in the cloud, to save space. It is still on the device where you added it. Open it there and tap "Keep" to have it everywhere again.'
+  const notHere = (id) => (state.topics.some((t) => Object.values(t.entries).some((e) => e.temp && fileIds(e).includes(id))) ? 'The original is on the device where you added it, for 7 days. The text is on every device.' : cloud.files?.get(id)?.removed ? 'This file is no longer in the cloud, to save space. It is still on the device where you added it. Open it there and tap "Keep" to have it everywhere again.'
     : !navigator.onLine ? 'You are offline. This file is on another device, so it opens when you are online.' : 'This file has not arrived yet. Open MindVault on the device where you added it, and wait until it says Synced.');
 
   function usedFileIds() {
@@ -1282,7 +1352,9 @@ Read it as a conversation: who asked for what, what was answered, what was decid
     if (!cloud.files) return [];
     const kept = keptFileIds();
     // A copy that the space guard removed is sent again only when somebody taps "Keep".
-    return [...usedFileIds()].filter((id) => localFiles.has(id) && (!cloud.files.has(id) || (cloud.files.get(id).removed && !cloud.files.get(id).clearing && kept.has(id))));
+    const temp = new Set();
+    state.topics.forEach((t) => Object.values(t.entries).forEach((e) => { if (e.temp && !e.keepFile) fileIds(e).forEach((id) => temp.add(id)); }));
+    return [...usedFileIds()].filter((id) => localFiles.has(id) && !temp.has(id) && (!cloud.files.has(id) || (cloud.files.get(id).removed && !cloud.files.get(id).clearing && kept.has(id))));
   }
 
   // A smaller copy of big pictures goes to the cloud. The original stays on the device that took it.
@@ -1348,6 +1420,21 @@ Read it as a conversation: who asked for what, what was answered, what was decid
       showBanner(`Your free cloud space is ${pct}% full. In Settings, choose a shorter time for recordings and pictures.`, 'warn', { label: 'Open Settings', run: () => { hideBanner(); openSettings(); } });
     }
     sendFiles();
+  }
+
+  /* Text only: the original stays 7 days on the device that added it, in case the text is wrong. Then only the text is left.
+     Without any text the original is kept, so nothing gets lost. */
+  async function dropOriginals() {
+    const limit = Date.now() - (window.MV_TEMP_MS || 7 * 864e5); let n = 0;
+    for (const t of state.topics) for (const e of Object.values(t.entries)) {
+      if (!e.temp || e.keepFile || e.deleted || Date.parse(e.addedAt) > limit || !(e.hasText || e.summary.length > 20)) continue;
+      const ids = fileIds(e); const mine = [];
+      for (const id of ids) if (await getFile('clips', id).catch(() => null)) mine.push(id);
+      if (ids.length && !mine.length && Date.parse(e.addedAt) > limit - 21 * 864e5) continue; // the device that has it does this
+      for (const id of mine) { localFiles.delete(id); await delFile('clips', id).catch(() => {}); }
+      e.goneFiles = namesOf(e).slice(0, 12); e.fileId = null; e.audioClipId = null; delete e.moreFiles; delete e.temp; touch(e); n += 1;
+    }
+    if (n) { saveState(); render(); }
   }
 
   // Files of topics deleted more than 7 days ago are removed for good, here and in the cloud.
@@ -1435,7 +1522,7 @@ Read it as a conversation: who asked for what, what was answered, what was decid
           if (i < 0) { state.topics.push(merged); changed = true; } else if (C.stable(merged) !== C.stable(state.topics[i])) { state.topics[i] = merged; changed = true; }
         });
         if (changed) { state.topics = dropSamples(state.topics); saveState({ push: false }); if (!document.activeElement?.closest?.('.date-check')) render(); }
-        if (ready && !cloud.ready) { cloud.ready = true; sendWaitingTexts(); setTimeout(cleanDeleted, 8000); clearInterval(guardTimer); guardTimer = setInterval(spaceGuard, 6 * 36e5); setTimeout(spaceGuard, window.MV_GUARD_MS || 15000); }
+        if (ready && !cloud.ready) { cloud.ready = true; sendWaitingTexts(); setTimeout(cleanDeleted, 8000); setTimeout(() => dropOriginals().catch(() => {}), window.MV_GUARD_MS || 10000); clearInterval(guardTimer); guardTimer = setInterval(spaceGuard, 6 * 36e5); setTimeout(spaceGuard, window.MV_GUARD_MS || 15000); }
         if (cloud.ready) schedulePush();
       },
       reset: (at, known) => {
@@ -1575,7 +1662,7 @@ Read it as a conversation: who asked for what, what was answered, what was decid
   // ---- Copy for Claude, export, import ----
   function topicText(t) {
     const e = C.latest(t);
-    const lines = [`## ${t.title}`, `Latest (${formatDate(e.eventDate)}${e.status ? `, ${e.status}` : ''}): ${e.summary}`];
+    const lines = [`## ${t.title}`, `Latest (${formatDate(e.eventDate)}${e.status ? `, ${e.status}` : ''}): ${nowText(t)}`, ...(e.now && e.now !== e.summary ? [`Newest change: ${e.summary}`] : [])];
     if (e.decisions.length) lines.push('Decisions:', ...e.decisions.map((d) => `- ${d}`));
     if (e.actions.length) lines.push('To do:', ...e.actions.map((a) => `- [${a.done ? 'x' : ' '}] ${a.text}`));
     const old = C.older(t);
@@ -1640,7 +1727,7 @@ Read it as a conversation: who asked for what, what was answered, what was decid
   }
   const noteCard = (x) => ({
     ref: x.ref, topic: x.t.title, place: `${x.t.space} / ${categoryName(x.t.space, x.t.categoryId)}`, date: x.e.eventDate || 'unknown', current: x.current,
-    status: x.e.status, summary: x.e.summary, ...((x.e.people || []).length ? { people: from(x.e, x.groups) } : {}), ...(x.e.decisions.length ? { decisions: x.e.decisions } : {}), ...(x.current ? { openToDos: x.e.actions.filter((a) => !a.done).map((a) => a.text) } : {}), ...(namesOf(x.e).length ? { file: namesOf(x.e).join(', ') } : {}), ...(x.same ? { sameTextAs: x.same } : {})
+    status: x.e.status, ...(x.current && x.e.now ? { trueNow: x.e.now, newestChange: x.e.summary } : { summary: x.e.summary }), ...((x.e.people || []).length ? { people: from(x.e, x.groups) } : {}), ...(x.e.decisions.length ? { decisions: x.e.decisions } : {}), ...(x.current ? { openToDos: x.e.actions.filter((a) => !a.done).map((a) => a.text) } : {}), ...(namesOf(x.e).length ? { file: namesOf(x.e).join(', ') } : {}), ...(x.same ? { sameTextAs: x.same } : {})
   });
 
   // A question should not fail because of a pause of a few seconds.
@@ -1714,7 +1801,7 @@ ${data}` }], 'best', say, signal);
   const memText = new Map(); // full texts, read once
   const docCache = new Map();
   let finder = null; let finderKey = ''; let finderJob = null;
-  const noteLine = (e) => [e.status, e.summary, ...(e.decisions || []), ...(e.actions || []).map((a) => a.text)].join(' ');
+  const noteLine = (e) => [e.status, e.now || '', e.summary, ...(e.decisions || []), ...(e.actions || []).map((a) => a.text)].join(' ');
   async function buildFinder() {
     const list = liveTopics().filter((t) => !t.isSample);
     const have = new Set(await fileKeys('texts').catch(() => []));
@@ -1743,6 +1830,7 @@ ${data}` }], 'best', say, signal);
   function goToTopic(id) {
     const t = topicById(id);
     if (!t) return;
+    ui.view = 'all';
     ui.space = t.space; ui.categoryId = 'all'; ui.onlyCheck = false; ui.person = ''; ui.filter = ''; $('filter-input').value = '';
     render();
     document.querySelector(`.topic-card[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1760,14 +1848,105 @@ ${data}` }], 'best', say, signal);
   }
   function hideHints() { hintTurn += 1; $('ask-hints').classList.add('hidden'); }
 
-  function foundHtml(found) {
-    const long = found.plain ? 8 : 3;
-    return found.hits.map((h, i) => {
-      const t = topicById(h.id); const e = t && C.latest(t);
-      if (!e) return '';
-      const todo = (e.actions || []).filter((a) => !a.done).map((a) => a.text);
-      return `<div class="found${i < long ? '' : ' short'}"><button class="found-title" data-go="${escapeHtml(t.id)}">${escapeHtml(t.title)}</button><span class="found-meta">${escapeHtml(formatDate(e.eventDate))}${e.status ? ` • ${escapeHtml(e.status)}` : ''}</span>${i < long ? `<p>${escapeHtml(found.plain && todo.length ? '' : e.summary)}</p>${todo.length ? `<ul>${todo.slice(0, 4).map((x) => `<li>${escapeHtml(x)}</li>`).join('')}</ul>` : ''}` : ''}</div>`;
-    }).join('');
+  /* ---- The answer from your notes. No AI, no internet. ---- */
+  function markWords(text, marks) {
+    const m = new Set(marks || []);
+    if (!m.size) return escapeHtml(text);
+    return String(text).split(/([\p{L}\p{N}]+)/u).map((x, i) => (i % 2 && x.length > 1 && m.has(C.terms(x)[0]) ? `<mark>${escapeHtml(x)}</mark>` : escapeHtml(x))).join('');
+  }
+  const headOf = (e) => `${formatDate(e.eventDate)}${e.status && e.status !== 'Note' ? ` • ${e.status}` : ''}`;
+
+  // ui.shown = what the answer shows now. It is drawn again when a to-do is ticked or the history is opened.
+  function drawAnswer() {
+    const a = ui.shown; if (!a) return;
+    let html = ''; const part = (head, body) => { html += `<div class="part">${head ? `<span class="part-head">${escapeHtml(head)}</span>` : ''}${body}</div>`; };
+    const tool = (act, label, on) => `<button class="secondary-btn${on ? ' on' : ''}" data-tool="${act}" ${on === undefined ? '' : `aria-pressed="${Boolean(on)}"`}>${label}</button>`;
+    let tools = '';
+    if (a.kind === 'topic') {
+      const t = topicById(a.id);
+      if (!t || !C.alive(t)) { closeAnswer(); return; }
+      const now = C.nowOf(t); const e = now.entry;
+      $('ask-result-title').textContent = t.title;
+      if (!a.sure) html += '<p class="unsure">I am not sure that this is what you mean. This topic fits best:</p>';
+      (a.detail || []).forEach((id) => { const d = t.entries[id]; if (d && !d.deleted) part(headOf(d), `<p>${markWords(d.summary, a.marks)}</p>`); });
+      const first = !(a.detail || []).length;
+      part(`${first ? 'Now' : 'What is true now'}, ${headOf(e)}`, `<p>${markWords(now.text, a.marks)}</p>${now.before ? `<p class="quote">Before, ${escapeHtml(formatDate(now.before.entry.eventDate))}: ${markWords(now.before.text, a.marks)}</p>` : ''}${todoList(t, e)}`);
+      if (a.lines && a.lines.length) part('From the original words', a.lines.map((l) => `<p class="quote">${l.day ? `${escapeHtml(l.day)}, ` : ''}${markWords(l.line, a.marks)}</p>`).join(''));
+      const past = C.ranked(t).filter((x) => !x.minor && (x !== e || (e.now && e.now !== e.summary)));
+      if (a.history) part('History, newest first', past.length ? past.map((x) => `<p class="quote"><strong>${escapeHtml(headOf(x))}</strong><br>${escapeHtml(x.summary)}</p>`).join('') : '<p>There is no older news about this.</p>');
+      tools = tool('read', '🔊 Read for me', false) + (past.length > (e.now ? 1 : 0) ? tool('history', `History (${past.length})`, Boolean(a.history)) : '') + tool('ai', 'Ask the AI') + tool('open', 'Open the topic');
+      const others = (a.others || []).map(topicById).filter((x) => x && C.alive(x));
+      if (others.length) html += `<div class="part"><span class="part-head">Also about this</span><div class="ask-tools">${others.map((x) => `<button class="secondary-btn" data-show="${escapeHtml(x.id)}">${escapeHtml(x.title)}</button>`).join('')}</div></div>`;
+    } else if (a.kind === 'list') {
+      const list = a.ids.map(topicById).filter((t) => t && C.alive(t));
+      $('ask-result-title').textContent = a.open ? `Still open${a.who ? `, ${a.who}` : ''} (${list.length})` : `Newest${a.who ? `, ${a.who}` : ''}`;
+      html = list.map((t) => { const e = C.latest(t); const todo = (e.actions || []).filter((x) => !x.done).map((x) => x.text); return `<button class="home-row" data-show="${escapeHtml(t.id)}"><strong>${escapeHtml(t.title)}</strong><span>${escapeHtml(formatDate(e.eventDate))}: ${escapeHtml(a.open && todo.length ? todo.join('. ') : e.summary)}</span></button>`; }).join('');
+      tools = tool('read', '🔊 Read for me', false) + tool('ai', 'Ask the AI');
+    } else {
+      $('ask-result-title').textContent = 'Not found';
+      const close = (a.ids || []).map(topicById).filter((t) => t && C.alive(t));
+      html = `<p>I found nothing about this in your notes. Try another word, or let the AI look.</p>${close.length ? `<div class="part"><span class="part-head">The closest topics</span><div class="ask-tools">${close.map((x) => `<button class="secondary-btn" data-show="${escapeHtml(x.id)}">${escapeHtml(x.title)}</button>`).join('')}</div></div>` : ''}`;
+      tools = tool('ai', 'Ask the AI');
+    }
+    $('ask-answer').innerHTML = html; $('ask-tools').innerHTML = tools;
+    if (reading) markReading(true);
+  }
+  // What "Read for me" says.
+  function answerText() {
+    const a = ui.shown; if (!a) return '';
+    const ai = $('ask-ai').classList.contains('hidden') || $('ask-result-body').classList.contains('busy') ? '' : $('ask-result-body').textContent;
+    if (ai) return C.spoken(ai);
+    if (a.kind === 'list') return C.spoken(a.ids.map(topicById).filter((t) => t && C.alive(t)).map((t) => { const e = C.latest(t); const todo = (e.actions || []).filter((x) => !x.done).map((x) => x.text); return `${t.title}. ${a.open && todo.length ? todo.join('. ') : e.summary}`; }).join(' . '));
+    const t = a.kind === 'topic' && topicById(a.id); if (!t) return '';
+    const now = C.nowOf(t); const out = [`${t.title}.`];
+    (a.detail || []).forEach((id) => { const d = t.entries[id]; if (d) out.push(`${formatDate(d.eventDate)}. ${d.summary}`); });
+    if ((a.detail || []).length) out.push('What is true now.');
+    out.push(now.text);
+    if (now.before) out.push(`Before, on ${formatDate(now.before.entry.eventDate)}. ${now.before.text}`);
+    if (a.history) out.push('The history.', ...C.ranked(t).filter((x) => !x.minor && x !== now.entry).map((x) => `${formatDate(x.eventDate)}. ${x.summary}`));
+    return C.spoken(out.join(' '));
+  }
+
+  // ---- Read for me: the voice of the phone or laptop ----
+  let reading = false;
+  const voice = () => {
+    const list = window.speechSynthesis?.getVoices?.() || [];
+    return ['en-IN', 'en-GB', 'en-US', 'en'].map((l) => list.find((v) => v.lang.replace('_', '-').startsWith(l) && v.localService) || list.find((v) => v.lang.replace('_', '-').startsWith(l))).find(Boolean) || null;
+  };
+  function markReading(on) { reading = on; const b = $('ask-tools').querySelector('[data-tool="read"]'); if (b) { b.textContent = on ? '■ Stop reading' : '🔊 Read for me'; b.classList.toggle('on', on); } }
+  function stopReading() { if (!reading) return; markReading(false); window.speechSynthesis.cancel(); }
+  function toggleRead() {
+    if (reading) { stopReading(); return; }
+    if (!window.speechSynthesis) { showBanner('This browser cannot read aloud. Chrome and Edge can.', 'warn'); return; }
+    window.speechSynthesis.cancel();
+    // Short pieces, because Chrome stops in the middle of long ones.
+    const pieces = (answerText().match(/[^.!?]+[.!?]*(?:\d[^.!?]*[.!?]*)*/g) || []).reduce((out, x) => { const last = out.length - 1; if (last >= 0 && (out[last] + x).length < 180) out[last] += x; else out.push(x); return out; }, []).map((x) => x.trim()).filter(Boolean);
+    if (!pieces.length) return;
+    const v = voice(); markReading(true);
+    pieces.forEach((text, i) => {
+      const u = new SpeechSynthesisUtterance(text); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-IN';
+      if (i === pieces.length - 1) u.onend = () => { if (reading) markReading(false); };
+      u.onerror = (e) => { if (reading && !['interrupted', 'canceled'].includes(e.error)) { markReading(false); showBanner('Reading aloud did not work on this device.', 'warn'); } };
+      window.speechSynthesis.speak(u);
+    });
+  }
+
+  // ---- Ask with your voice: the voice typing of the browser, no tokens ----
+  const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let mic = null;
+  function toggleMic() {
+    if (mic) { mic.stop(); return; }
+    if (ui.recorder) { showBanner('Stop the recording first.', 'warn'); return; }
+    stopReading(); hideHints();
+    const m = new Speech(); mic = m; let last = '';
+    m.lang = 'en-IN'; m.interimResults = true; m.maxAlternatives = 1;
+    m.onresult = (e) => { last = [...e.results].map((x) => x[0].transcript).join(' ').trim(); $('ask-input').value = last; };
+    m.onerror = (e) => {
+      const why = { 'not-allowed': 'Allow the microphone for MindVault, then try again.', 'service-not-allowed': 'Voice typing is switched off in this browser. Use the microphone of your keyboard.', network: 'Voice typing needs internet. You can type the question.', 'no-speech': 'I did not hear anything. Tap the microphone and speak.', 'audio-capture': 'No microphone was found.' }[e.error];
+      if (why) showBanner(why, 'warn');
+    };
+    m.onend = () => { mic = null; $('ask-mic').classList.remove('on'); $('ask-input').placeholder = 'Ask my memory'; if (last) runAsk(); };
+    try { m.start(); $('ask-mic').classList.add('on'); $('ask-input').value = ''; $('ask-input').placeholder = 'Listening...'; } catch { mic = null; }
   }
 
   // One small request: the latest news of every topic, and more about the topics that fit.
@@ -1783,11 +1962,11 @@ ${data}` }], 'best', say, signal);
     let main = '';
     first.forEach((t, i) => {
       const e = C.latest(t); const old = C.older(t);
-      main += `${id(t)} | ${t.title} | ${categoryName(t.space, t.categoryId)}${C.isOpen(t) ? ' | OPEN' : ''}\nLATEST ${e.eventDate || 'no date'} | ${e.status || ''}${who(e)}: ${e.summary}${e.decisions.length ? `\nDecided: ${e.decisions.join('; ')}` : ''}${todo(e).length ? `\nTo do: ${todo(e).join('; ')}` : ''}${old.length && i < 5 ? `\nOLDER, history only:\n${cut(old.map((o) => `- ${o.eventDate || 'no date'} | ${o.status || ''}${who(o)}: ${o.summary}`).join('\n'), i < 2 ? 7000 : 2500)}` : ''}\n\n`;
+      main += `${id(t)} | ${t.title} | ${categoryName(t.space, t.categoryId)}${C.isOpen(t) ? ' | OPEN' : ''}\nLATEST ${e.eventDate || 'no date'} | ${e.status || ''}${who(e)}: ${nowText(t)}${e.now ? `\nNewest change: ${e.summary}` : ''}${e.decisions.length ? `\nDecided: ${e.decisions.join('; ')}` : ''}${todo(e).length ? `\nTo do: ${todo(e).join('; ')}` : ''}${old.length && i < 5 ? `\nOLDER, history only:\n${cut(old.map((o) => `- ${o.eventDate || 'no date'} | ${o.status || ''}${who(o)}: ${o.summary}`).join('\n'), i < 2 ? 7000 : 2500)}` : ''}\n\n`;
     });
     let rest = '';
     for (const t of others) {
-      const e = C.latest(t); const line = `${id(t)} | ${t.title}${C.isOpen(t) ? ' | OPEN' : ''} | ${e.eventDate || 'no date'} | ${e.status || ''}${who(e)}: ${cut(e.summary, 200)}${todo(e).length ? ` | To do: ${cut(todo(e).join('; '), 160)}` : ''}\n`;
+      const e = C.latest(t); const line = `${id(t)} | ${t.title}${C.isOpen(t) ? ' | OPEN' : ''} | ${e.eventDate || 'no date'} | ${e.status || ''}${who(e)}: ${cut(nowText(t), 220)}${todo(e).length ? ` | To do: ${cut(todo(e).join('; '), 160)}` : ''}\n`;
       if (rest.length + line.length > 28000) break;
       rest += line;
     }
@@ -1802,27 +1981,45 @@ ${data}` }], 'best', say, signal);
   }
 
   let askTurn = 0; let askStop = null;
-  async function runAsk(deep = false) {
+  function closeAnswer() { askTurn += 1; askStop?.abort(); stopReading(); ui.shown = null; $('ask-result').classList.add('hidden'); }
+  function openAnswer(shown) {
+    askTurn += 1; askStop?.abort(); stopReading(); hideHints();
+    ui.shown = shown;
+    $('ask-ai').classList.add('hidden'); $('ask-result').classList.remove('hidden');
+    drawAnswer();
+    if (window.innerWidth < 900) $('ask-input').blur();
+    window.scrollTo(0, Math.max(0, document.querySelector('.ask-home').getBoundingClientRect().top + window.scrollY - $('app-header').offsetHeight - 12));
+  }
+  function showTopic(id) { const t = topicById(id); if (t) { openAnswer({ kind: 'topic', id, sure: true }); if ($('ask-input').value) $('ask-input').value = ''; } }
+
+  async function runAsk() {
     const q = $('ask-input').value.trim();
     if (!q) return;
+    const turn = ++askTurn;
+    if (!liveTopics().some((t) => !t.isSample)) { openAnswer({ kind: 'none' }); $('ask-answer').innerHTML = '<p>There are no notes to search yet.</p>'; $('ask-tools').innerHTML = ''; return; }
+    const f = await getFinder(); let found = f.find(q, 8);
+    if (turn !== askTurn) return;
+    if (found.plain && found.open) found = f.find(q, 60);
+    const a = C.answer(q, found, topicById, (e) => memText.get(e.id) || '');
+    openAnswer(a.kind === 'topic' ? { kind: 'topic', q, id: a.id, sure: a.sure, marks: a.marks, others: a.others, history: a.wantsHistory, detail: (a.detail || []).map((e) => e.id), lines: a.lines }
+      : a.kind === 'list' ? { kind: 'list', q, ids: a.ids, open: found.open, who: found.who.map((n) => `from ${n}`).join(', ') } : { kind: 'none', q, ids: a.ids });
+  }
+
+  // "Ask the AI": only when the person taps it.
+  async function runAI(deep = false) {
+    const shown = ui.shown; if (!shown) return;
+    const q = shown.q || `What is the current state of "${topicById(shown.id)?.title}", and what is still to do?`;
     const turn = ++askTurn; const t0 = performance.now();
     askStop?.abort(); askStop = new AbortController(); const { signal } = askStop;
-    hideHints();
-    $('ask-result').classList.remove('hidden');
-    $('ask-result-title').textContent = 'Answer';
-    const body = $('ask-result-body'); const sources = $('ask-sources'); const notes = $('ask-notes'); const foot = $('ask-foot');
+    stopReading();
+    const body = $('ask-result-body'); const sources = $('ask-sources'); const foot = $('ask-foot');
     const mine = () => turn === askTurn;
     const say = (text, busy = false) => { if (mine()) { body.textContent = text; body.classList.toggle('busy', busy); } };
-    sources.innerHTML = ''; foot.classList.add('hidden');
-    if (!liveTopics().some((t) => !t.isSample)) { notes.innerHTML = ''; say('There are no notes to search yet.'); return; }
+    $('ask-ai').classList.remove('hidden'); sources.innerHTML = ''; foot.classList.add('hidden');
     say(deep ? 'Reading your notes and files. This can take up to a minute...' : 'Writing the answer...', true);
-    if (window.innerWidth < 900) { $('ask-input').blur(); document.querySelector('.ask-bar').scrollIntoView({ block: 'start' }); }
-    // 1. Your notes, at once.
+    $('ask-ai').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     const found = (await getFinder()).find(q, 8);
     if (!mine()) return;
-    const html = foundHtml(found);
-    notes.innerHTML = `<h4>${html ? (found.plain ? (found.open ? 'Open in your notes' : 'Newest in your notes') : 'In your notes') : 'No note has these words.'}</h4>${html}`;
-    // 2. The answer in words.
     const done = (text, { again = false } = {}) => {
       say(text);
       if (!mine()) return;
@@ -1862,10 +2059,9 @@ ${text}`;
       show(used.map((t) => `<button class="secondary-btn" data-go="${escapeHtml(t.id)}">${escapeHtml(t.title)}, ${escapeHtml(formatDate(C.latest(t).eventDate))}</button>`));
     } catch (e) {
       if (e.code === 'STOPPED' || !mine()) return;
-      const below = html ? ' Your notes about this are here:' : '';
       const why = e.code === 'REST' ? e.message.replace(/, and MindVault goes on by itself/, '').replace(/ MindVault goes on by itself in a moment\./, '')
         : e.code ? e.message.replace(/ (It is saved here\.|Everything is saved, and MindVault tries again by itself\.)( Tap Try again when you are online\.)?/, '').replace(', then tap Try again', '') : `Something went wrong (${e.message}).`;
-      done(`${why}${below}`, { again: true });
+      done(`${why} The answer from your notes is above.`, { again: true });
     }
   }
 
@@ -1904,6 +2100,7 @@ ${text}`;
     $('app-shell').classList.toggle('hidden', locked);
     $('lock-screen').classList.toggle('hidden', !locked);
     if (locked) {
+      stopReading();
       document.querySelectorAll('.modal-backdrop').forEach((m) => m.classList.add('hidden'));
       try { sessionStorage.removeItem('mv_active'); } catch { /* private mode */ }
       $('lock-error').classList.add('hidden');
@@ -2021,6 +2218,7 @@ ${text}`;
     const s = state.settings;
     $('gemini-key-input').value = s.geminiApiKey; $('gemini-model-select').value = s.geminiModel; $('default-lang-input').value = s.language;
     $('text-size-select').value = String(s.textSize || 1); $('theme-select').value = s.theme; $('new-pin-input').value = '';
+    $('originals-select').value = state.prefs.originals || 'text';
     updateLockSettings(); updateStatus();
     $('settings-modal').classList.remove('hidden');
   }
@@ -2042,7 +2240,26 @@ ${text}`;
     on('cat-list', 'click', (e) => { const b = e.target.closest('[data-cat]'); if (b) { ui.categoryId = b.dataset.cat; ui.onlyCheck = false; ui.person = ''; render(); } });
     on('filter-input', 'input', (e) => { ui.filter = e.target.value; render(); });
     on('ask-btn', 'click', () => runAsk());
-    on('ask-deep-btn', 'click', () => runAsk($('ask-deep-btn').dataset.deep === '1'));
+    on('ask-deep-btn', 'click', () => runAI($('ask-deep-btn').dataset.deep === '1'));
+    if (Speech) $('ask-mic').classList.remove('hidden');
+    window.speechSynthesis?.getVoices?.(); // the list of voices comes a moment later
+    on('ask-mic', 'click', toggleMic);
+    on('ask-answer', 'change', onCardChange);
+    on('ask-answer', 'click', (e) => { const b = e.target.closest('[data-show]'); if (b) showTopic(b.dataset.show); });
+    on('ask-tools', 'click', (e) => {
+      const act = e.target.closest('[data-tool]')?.dataset.tool;
+      if (act === 'read') toggleRead();
+      if (act === 'history') { ui.shown.history = !ui.shown.history; drawAnswer(); }
+      if (act === 'ai') runAI(false);
+      if (act === 'open') goToTopic(ui.shown.id);
+    });
+    on('home-list', 'click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.show) showTopic(b.dataset.show);
+      else if (b.dataset.more) { ui.allOpen = !ui.allOpen; render(); }
+      else if (b.dataset.all) { ui.view = 'all'; render(); window.scrollTo(0, 0); }
+    });
+    on('home-btn', 'click', () => { ui.view = 'home'; ui.onlyCheck = false; ui.person = ''; render(); window.scrollTo(0, 0); });
     on('ask-input', 'keydown', (e) => {
       if (e.key === 'Enter') runAsk();
       else if (e.key === 'Escape') hideHints();
@@ -2056,12 +2273,11 @@ ${text}`;
       if (e.key === 'ArrowDown' && b.nextElementSibling) { e.preventDefault(); b.nextElementSibling.focus(); }
       if (e.key === 'ArrowUp') { e.preventDefault(); (b.previousElementSibling || $('ask-input')).focus(); }
     });
-    on('ask-hints', 'click', (e) => { const b = e.target.closest('[data-go]'); if (b) { hideHints(); goToTopic(b.dataset.go); } });
-    on('ask-notes', 'click', (e) => { const b = e.target.closest('[data-go]'); if (b) goToTopic(b.dataset.go); });
+    on('ask-hints', 'click', (e) => { const b = e.target.closest('[data-go]'); if (b) { hideHints(); showTopic(b.dataset.go); } });
     document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.ask-bar')) hideHints(); });
     on('ask-sources', 'click', (ev) => {
       const g = ev.target.closest('[data-go]');
-      if (g) { goToTopic(g.dataset.go); return; }
+      if (g) { showTopic(g.dataset.go); return; }
       const b = ev.target.closest('[data-src-topic]');
       const t = b && topicById(b.dataset.srcTopic);
       const e = t && t.entries[b.dataset.srcEntry];
@@ -2072,7 +2288,7 @@ ${text}`;
       render();
       document.querySelector(`.topic-card[data-id="${CSS.escape(t.id)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
-    on('ask-close-btn', 'click', () => { askTurn += 1; askStop?.abort(); $('ask-result').classList.add('hidden'); });
+    on('ask-close-btn', 'click', closeAnswer);
     on('status-banner-close', 'click', hideBanner);
     on('copy-list-btn', 'click', () => { const l = visibleTopics().filter((t) => !t.isSample); if (l.length) copy(briefText(l, $('brief-title').textContent), `Copied ${l.length} ${l.length === 1 ? 'topic' : 'topics'}. Paste in any Claude chat or project.`); else showBanner('There is nothing of yours to copy in this list yet.', 'warn'); });
     on('twin-bar', 'click', (e) => {
@@ -2145,6 +2361,7 @@ ${text}`;
     });
     on('sync-signin-btn', 'click', () => cloud.api.signIn().catch((e) => { if (e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') $('sync-help').textContent = `Sign-in did not work: ${e.message}`; }));
     on('sync-signout-btn', 'click', () => cloud.api.signOut());
+    on('originals-select', 'change', (e) => { savePrefs({ originals: e.target.value }); updateStatus(); });
     on('file-days-select', 'change', (e) => {
       savePrefs({ fileDays: Number(e.target.value) });
       setTimeout(spaceGuard, 500);

@@ -283,7 +283,7 @@
   const OPEN_ASK = /\b(open|pending|to-?\s?do|todos?|tasks?|remaining|unfinished|baki|baaki|left to|waiting|not (?:done|finished)|(?:need|have|should) (?:to |i )*(?:do|finish)|what next|next steps?)\b/i;
   const NEW_ASK = /\b(new|newest|recent|recently|today|yesterday|this week|latest news|aaj|kal)\b/i;
   const SAME = [['bill', 'invoice', 'payment', 'paid', 'pay'], ['licence', 'license', 'subscription'], ['renew', 'renewal', 'expire', 'expiry', 'expired', 'end'], ['email', 'mail', 'mailbox', 'outlook'], ['365', 'm365', 'o365', 'office365', 'microsoft'], ['website', 'site', 'webpage'], ['camera', 'cctv', 'dvr', 'nvr'], ['laptop', 'computer', 'pc', 'macbook'], ['phone', 'mobile', 'telephone'], ['firewall', 'sophos'], ['internet', 'network', 'wifi', 'dns', 'router'], ['price', 'cost', 'quote', 'quotation', 'amount'], ['vacation', 'leave', 'holiday'], ['certificate', 'certification', 'exam'], ['screen', 'monitor'], ['server', 'azure', 'cloud'], ['newsletter', 'digest', 'campaign'], ['fake', 'copycat', 'scam'], ['staff', 'employee', 'user'], ['photo', 'picture', 'image']];
-  const stem = (w) => { let x = w === 'license' ? 'licence' : w; if (/^[a-z]{5,}$/.test(x)) x = x.replace(/(ings?|ed|es|s)$/, ''); return x; };
+  const stem = (w) => { let x = w === 'license' ? 'licence' : w; if (/^[a-z]{4,}$/.test(x)) { const y = x.replace(/(ings?|ed|es)$/, ''); if (y !== x && y.length > (/ed$/.test(x) ? 2 : 3)) x = y; else if (/[^siu]s$/.test(x)) x = x.slice(0, -1); } return x; };
   const FILL_STEM = new Set([...FILL].flatMap((w) => [w, stem(w)]));
   const SAME_OF = new Map(); SAME.forEach((g) => { const list = [...new Set(g.map(stem))]; list.forEach((w) => SAME_OF.set(w, [...new Set([...(SAME_OF.get(w) || []), ...list.filter((x) => x !== w)])])); });
   function terms(text) {
@@ -309,11 +309,13 @@
     return p[b.length] <= max;
   }
   const FIELD = { title: 6, now: 3, old: 1.6, text: 0.8 };
+  // Words that stand side by side, so "mailing list" is not the same as "mail".
+  const pairsOf = (text) => { const w = String(text || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((x) => x.replace(/s$/, '')); return new Set(w.slice(1).map((x, i) => `${w[i]} ${x}`).filter((p) => !p.split(' ').some((x) => (FILL.has(x) && x !== 'list') || x.length < 3))); };
   // One topic for the finder. fields: title, now (latest news), old (older news), text (full texts and file names).
   function finderDoc(id, fields, extra = {}) {
     const w = new Map();
     Object.entries(FIELD).forEach(([f, k]) => { const n = new Map(); terms(fields[f]).forEach((t) => n.set(t, (n.get(t) || 0) + 1)); n.forEach((c, t) => w.set(t, (w.get(t) || 0) + (k * c * 2.2) / (c + 1.2))); });
-    return { id, w, titleWords: new Set(terms(fields.title)), ...extra };
+    return { id, w, titleWords: new Set(terms(fields.title)), pairs: pairsOf(fields.title), ...extra };
   }
   function makeFinder(docs, people = []) {
     const df = new Map(); docs.forEach((d) => d.w.forEach((_, t) => df.set(t, (df.get(t) || 0) + 1)));
@@ -338,12 +340,17 @@
     }
     function find(q, limit = 8) {
       const u = understand(q);
-      const list = u.words.map(expand);
+      const list = u.words.map(expand); const pairs = [...pairsOf(q)];
       const scored = docs.map((d) => {
         let sum = 0; let hit = 0; let inTitle = 0;
         list.forEach((e) => { let best = 0; let t1 = 0; e.forEach((k, t) => { const v = d.w.get(t); if (v) best = Math.max(best, k * v * idf(t)); if (d.titleWords.has(t)) t1 = Math.max(t1, k); }); if (best) { sum += best; hit += 1; } inTitle += t1; });
         let score = list.length ? sum * (0.35 + 0.65 * (hit / list.length)) * (1 + 0.5 * (inTitle / list.length)) : 0;
-        if (u.who.length) { const has = u.who.some((n) => (d.people || []).includes(n)); if (list.length) score *= has ? 1.25 : 1; else score = has ? 1 : 0; }
+        if (list.length) score *= 1 + 0.4 * Math.min(2, pairs.filter((p) => d.pairs.has(p)).length);
+        if (u.who.length) {
+          const has = u.who.some((n) => (d.people || []).includes(n));
+          const named = names.some((p) => u.who.includes(p.name) && p.words.some((w) => w.length > 3 && d.titleWords.has(w)));
+          if (list.length) score *= named ? 2.2 : has ? 1.25 : 1; else score = has ? 1 : 0;
+        }
         if (!list.length && !u.who.length && (u.open || u.recent)) score = 1;
         if (u.open && !d.open) score *= list.length ? 0.8 : 0;
         return { id: d.id, score, day: d.day || '' };
@@ -351,10 +358,94 @@
       const plain = !list.length;
       scored.sort((a, b) => (plain ? 0 : b.score - a.score) || (a.day < b.day ? 1 : a.day > b.day ? -1 : 0) || (a.id < b.id ? -1 : 1));
       const top = scored.length && !plain ? scored[0].score : 0;
-      return { ...u, plain, hits: scored.filter((x) => plain || x.score >= top * 0.18).slice(0, limit), words: u.words, all: [...new Set(list.flatMap((e) => [...e.keys()]))] };
+      return { ...u, plain, hits: scored.filter((x) => plain || x.score >= top * 0.18).slice(0, limit), words: u.words, groups: u.words.map((word, i) => ({ word, terms: list[i] })), all: [...new Set(list.flatMap((e) => [...e.keys()]))] };
     }
     return { find };
   }
+  /* ---- The answer, made on this device. ----
+     "now" is the complete current text of a topic. It is written when something new comes in, so asking needs no AI. */
+  const HISTORY_ASK = /\b(history|historical|before (?:that|this|it)|previous(?:ly)?|earlier|timeline|in the past|past|old(?:er)?|story|from the (?:beginning|start)|since (?:when|the start)|what happened|pehle|pehele|pahle|pahele|purana|purani)\b/i;
+  const MONTH_WORDS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+  function nowOf(topic) {
+    const e = latest(topic);
+    if (!e) return null;
+    if (e.now) return { text: e.now, entry: e, before: null };
+    const prev = older(topic).find((x) => x.now && compareNewest(e, x) <= 0);
+    return { text: e.summary, entry: e, before: prev ? { text: prev.now, entry: prev } : null };
+  }
+  // The times of the question: a year, a month, or both.
+  function askedTime(q) {
+    const low = String(q).toLowerCase(); const year = (low.match(/\b(20\d\d)\b/) || [])[1] || '';
+    let month = 0;
+    MONTH_WORDS.forEach((m, i) => { if (new RegExp(`\\b${m}\\b|\\b${m.slice(0, 3)}\\b`).test(low) && !(m === 'may' && !/\b(in|of|since|until|by|last|this|\d{1,2}) may\b|\bmay (20\d\d|\d{1,2})\b/.test(low))) month = i + 1; });
+    return year || month ? { year, month: month ? String(month).padStart(2, '0') : '' } : null;
+  }
+  const inTime = (day, t) => Boolean(day) && (!t.year || day.startsWith(t.year)) && (!t.month || day.slice(5, 7) === t.month);
+
+  // The lines of a long original text that hold the asked words, with the day they belong to.
+  function bestLines(text, groups, need, max = 3) {
+    const lines = String(text).split('\n'); const found = []; let day = '';
+    lines.forEach((raw, i) => {
+      const line = raw.trim();
+      if (/^\d{1,2} [A-Z][a-z]+ 20\d\d$/.test(line)) { day = line; return; }
+      if (line.length < 4) return;
+      const w = new Set(terms(line.slice(0, 1500)));
+      let n = 0; groups.forEach((g) => { let b = 0; g.forEach((k, t) => { if (k > b && w.has(t)) b = k; }); n += b; });
+      if (n >= need) found.push({ n: n - Math.min(line.length, 900) / 6000 + (/\d/.test(line) ? 0.05 : 0) - (/^\d\d:\d\d |^\[/.test(line) ? 0 : 0.2) - (/https?:/.test(line) ? 0.2 : 0) - (/\?/.test(line) ? 0.3 : 0), i, day, line: line.length > 420 ? `${line.slice(0, 420)}...` : line });
+    });
+    return found.sort((a, b) => b.n - a.n || b.i - a.i).slice(0, max).sort((a, b) => a.i - b.i);
+  }
+
+  /* found = result of finder.find(q). textOf(entry) = full original text or ''.
+     Result: the topic, its current text, an older note or original lines if they fit the question better, and the history if it was asked for. */
+  function answer(q, found, topicOf, textOf = () => '') {
+    const time = askedTime(q); const wantsHistory = HISTORY_ASK.test(q);
+    if (!found.hits.length) return { kind: 'none', wantsHistory };
+    if (found.plain) return { kind: 'list', ids: found.hits.map((h) => h.id), wantsHistory };
+    const topic = topicOf(found.hits[0].id); const now = nowOf(topic);
+    const all = ranked(topic); const notes = all.filter((e) => !e.minor || e === now.entry);
+    const timeWord = (w) => /^20\d\d$/.test(w) || MONTH_WORDS.some((m) => w === m || w === stem(m) || w === m.slice(0, 3));
+    const askWord = new Set(['much', 'many', 'long', 'date', 'day', 'number', 'name', 'first', 'exact', 'exactly', 'total', 'old', 'older', 'history', 'before', 'previou', 'previous', 'earlier', 'past', 'story', 'happen', 'timeline', 'pehle', 'pahle', 'after', 'then', 'they', 'he', 'she', 'him', 'her', 'us', 'just', 'still', 'also', 'only', 'thi', 'that', 'use', 'used', 'using', 'make', 'made']);
+    const title = new Set(terms(topic.title));
+    const groups = found.groups.filter((g) => !timeWord(g.word) && !askWord.has(g.word));
+    const extra = groups.filter((g) => ![...g.terms].some(([t, k]) => k >= 0.75 && title.has(t)));
+    const score = (text) => { const w = new Set(terms(text)); return extra.reduce((n, g) => { let b = 0; g.terms.forEach((k, t) => { if (k > b && w.has(t)) b = k; }); return n + b; }, 0); };
+    const number = /\b(how (?:much|many)|price|cost|amount|total|number|limit|bill|kitna|kitne|kitni)\b/i.test(q); const oldest = /\b(first|oldest|original|pehla|pahla)\b/i.test(q);
+    const hasNumber = (text) => /\d/.test(String(text).replace(/\b\d{1,2} (?:to \d{1,2} )?[A-Z][a-z]+(?: 20\d\d)?|\b[A-Z][a-z]+ 20\d\d|\b20\d\d\b/g, ''));
+    const rate = (e) => score(say(e)) + (number && hasNumber(e.summary) ? 0.3 : 0);
+    const byTime = (x, y) => (oldest ? -1 : 1) * compareNewest(x, y);
+    const say = (e) => `${e.summary} ${(e.decisions || []).join(' ')} ${(e.actions || []).map((a) => a.text).join(' ')}`;
+    const nowText = `${now.text} ${now.entry.summary} ${(now.entry.decisions || []).join(' ')} ${(now.entry.actions || []).map((a) => a.text).join(' ')}`;
+    const nowScore = score(nowText);
+    let detail = null; let lines = null;
+    if (!wantsHistory) {
+      if (time) {
+        const list = notes.filter((e) => inTime(e.eventDate, time)).map((e) => [rate(e), e]).sort((a, b) => b[0] - a[0] || byTime(a[1], b[1]));
+        const said = time.year && nowText.includes(time.year) && nowScore >= (list.length ? list[0][0] : 0);
+        if (list.length && !(list[0][1] === now.entry && !now.entry.now) && !said) detail = list.slice(0, list.length > 1 && list[1][0] >= list[0][0] && list[0][0] ? 2 : 1).map(([, e]) => e);
+      } else if (extra.length) {
+        const best = notes.filter((e) => e !== now.entry || now.entry.now).map((e) => [rate(e), e]).sort((a, b) => b[0] - a[0] || byTime(a[1], b[1]))[0];
+        if (best && best[0] > nowScore + (number && hasNumber(nowText) ? 0.5 : 0.2)) detail = [best[1]];
+      }
+      const top = Math.max(nowScore, detail ? score(say(detail[0])) : 0);
+      if (extra.length && top < extra.length * 0.7 && !(time && detail)) {
+        const hits = [];
+        all.forEach((e) => { const x = textOf(e); if (x) bestLines(x.slice(0, 400000), extra.map((g) => g.terms), Math.max(top + (top ? 0.6 : 0.2), 0.7)).forEach((l) => hits.push({ ...l, entry: e })); });
+        if (hits.length) { const most = Math.max(...hits.map((h) => h.n)); lines = hits.filter((h) => h.n > most - 0.25).sort((a, b) => compareNewest(a.entry, b.entry) || b.i - a.i).slice(0, 3); }
+      }
+    }
+    const reached = Math.max(nowScore, detail ? score(say(detail[0])) : 0, lines ? Math.max(...lines.map((l) => l.n)) : 0);
+    // Only a weak match somewhere in a long text: better to say that nothing was found.
+    if (extra.length && extra.length === groups.length && !nowScore && !detail && reached < Math.max(0.95, extra.length * 0.5)) return { kind: 'none', wantsHistory, ids: found.hits.slice(0, 3).map((h) => h.id) };
+    return {
+      kind: 'topic', id: topic.id, topic, now, detail, lines, wantsHistory, history: notes.filter((e) => e !== now.entry || (now.entry.now && now.entry.now !== now.entry.summary)),
+      others: found.hits.slice(1).filter((h) => h.score >= found.hits[0].score * 0.35).map((h) => h.id).slice(0, 4),
+      sure: !extra.length || reached >= extra.length * 0.6, marks: [...new Set(groups.flatMap((g) => [...g.terms].filter(([, k]) => k >= 0.7).map(([t]) => t)))]
+    };
+  }
+  // The text without layout, for reading aloud.
+  function spoken(text) { return String(text).replace(/https?:\/\/\S+/g, 'a link').replace(/\bAED\s*([\d,.]+)/g, '$1 dirhams').replace(/\s*[•|]\s*/g, ', ').replace(/\s+/g, ' ').trim(); }
+
   function countHits(text, words) { const low = String(text).toLowerCase(); return words.reduce((n, w) => n + (low.includes(w) ? 1 + (/\d/.test(w) ? 2 : 0) : 0), 0); }
   function passages(text, words, room) {
     if (text.length <= room) return { text, whole: true };
@@ -496,7 +587,7 @@
 
   return {
     nextReset, quotaRest, peopleGroups, sameCategory, isOpen, parseChat, newMessages, chatMark, chatPieces,
-    CUT_MARK, toNumber, isTotalRow, sheetRows, calculate, searchWords, countHits, passages, finderDoc, makeFinder,
+    CUT_MARK, toNumber, isTotalRow, sheetRows, calculate, searchWords, countHits, passages, finderDoc, makeFinder, nowOf, askedTime, bestLines, answer, spoken, terms,
     uid, clock, localDay, validDay, dateFromFileName, resolveDate, statusRank, compareNewest, ranked, latest, older, alive,
     normTitle, stable, pickNewer, metaOf, mergeTopic, diffTopic, convertOldTopic, rescueSamples, toTopicList
   };
