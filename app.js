@@ -1627,16 +1627,23 @@ TO DO IN THE NEWS: ${JSON.stringify(item.actions || [])}` }], 'ask', { ms: 30000
     return text;
   }
   // Full texts are small, so every device keeps all of them. Then Ask can search inside files that were added elsewhere.
-  let textsBusy = false; let textsAgain = null;
+  let textsBusy = false; let textsAgain = null; let textsAsked = false; let textsMissing = 0;
   async function fetchTexts() {
-    if (textsBusy || !cloud.user || !cloud.ready || !navigator.onLine) return;
-    textsBusy = true;
-    let missing = 0;
-    const have = new Set(await fileKeys('texts').catch(() => []));
-    for (const e of liveTopics().filter((t) => !t.isSample).flatMap((t) => C.ranked(t))) if (e.hasText && !have.has(e.id) && !(await textOf(e))) missing += 1;
-    textsBusy = false;
-    clearTimeout(textsAgain);
-    if (missing) textsAgain = setTimeout(fetchTexts, 30000); // still on its way from the other device
+    if (!cloud.user || !cloud.ready || !navigator.onLine) return;
+    if (textsBusy) { textsAsked = true; return; } // topics that arrive while it works are looked at right after
+    textsBusy = true; clearTimeout(textsAgain);
+    try {
+      do {
+        textsAsked = false;
+        const have = new Set(await fileKeys('texts').catch(() => []));
+        const todo = liveTopics().filter((t) => !t.isSample).flatMap((t) => C.ranked(t)).filter((e) => e.hasText && !have.has(e.id));
+        let missing = todo.length; textsMissing = missing;
+        const next = async () => { for (let e = todo.shift(); e; e = todo.shift()) if (await textOf(e)) { missing -= 1; textsMissing = missing; } };
+        await Promise.all(Array.from({ length: 6 }, next));
+      } while (textsAsked);
+    } finally { textsBusy = false; }
+    if (textsMissing) textsAgain = setTimeout(fetchTexts, 10000); // still on its way from the other device
+    else warmFinder();
   }
   // PDFs added before Release 3 have only a summary. Read their words now, so Ask can look inside them too.
   async function fillOldPdfs() {
@@ -1888,6 +1895,7 @@ ${data}` }], 'best', say, signal);
       html = `<p>I found nothing about this in your notes. Try another word, or let the AI look.</p>${close.length ? `<div class="part"><span class="part-head">The closest topics</span><div class="ask-tools">${close.map((x) => `<button class="secondary-btn" data-show="${escapeHtml(x.id)}">${escapeHtml(x.title)}</button>`).join('')}</div></div>` : ''}`;
       tools = tool('ai', 'Ask the AI');
     }
+    if (textsMissing && cloud.user) html += `<p class="unsure">This device is still getting the words of ${textsMissing} ${textsMissing === 1 ? 'file' : 'files'} from your other device. Ask again in a minute for the full answer.</p>`;
     $('ask-answer').innerHTML = html; $('ask-tools').innerHTML = tools;
     if (reading) markReading(true);
   }
@@ -2419,7 +2427,7 @@ ${text}`;
       if (lockOn() && !locked && !ui.recorder && !recentlyActive()) setLocked(true);
     });
     window.addEventListener('beforeunload', (e) => { if (ui.recorder) e.preventDefault(); });
-    window.addEventListener('online', () => { if (ui.offTimes) { ui.offTimes = 0; ui.rest = null; runQueue(); } if (cloud.status === 'offline') { cloud.status = 'connecting'; updateStatus(); } });
+    window.addEventListener('online', () => { setTimeout(fetchTexts, 2000); if (ui.offTimes) { ui.offTimes = 0; ui.rest = null; runQueue(); } if (cloud.status === 'offline') { cloud.status = 'connecting'; updateStatus(); } });
 
     document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => closeModal(b.dataset.close)));
     document.querySelectorAll('.modal-backdrop:not(.keep)').forEach((bg) => bg.addEventListener('click', (e) => { if (e.target === bg) bg.classList.add('hidden'); }));
