@@ -325,6 +325,18 @@
     });
     return groups.map((g) => ({ name: [...g.all].sort((a, b) => b.n - a.n || a.name.length - b.name.length)[0].name, names: g.all.map((x) => x.name), n: g.n })).sort((a, b) => b.n - a.n || (a.name < b.name ? -1 : 1));
   }
+  // Do two categories mean the same? They share a real word in the name, or most of the words that belong there.
+  const CAT_STOP = new Set(['and', 'the', 'notes', 'general', 'other', 'others', 'office', 'personal', 'work', 'things']);
+  function sameCategory(a, b) {
+    if (a.id === b.id || normTitle(a.name) === normTitle(b.name)) return true;
+    const words = (c) => normTitle(c.name).split(' ').filter((w) => w.length > 3 && !CAT_STOP.has(w)).map((w) => w.replace(/s$/, ''));
+    const wb = words(b);
+    if (words(a).some((w) => wb.includes(w))) return true;
+    const keys = (c) => [...new Set(String(c.keywords || '').split(',').map(normTitle).filter(Boolean))];
+    const ka = keys(a); const kb = keys(b); const both = ka.filter((k) => kb.includes(k)).length;
+    return both >= 3 && both >= Math.min(ka.length, kb.length) * 0.5;
+  }
+
   // Is something still to be done or answered in this topic?
   function isOpen(topic) {
     const e = latest(topic);
@@ -405,7 +417,7 @@
   }
 
   return {
-    nextReset, quotaRest, peopleGroups, isOpen, parseChat, newMessages, chatMark, chatPieces,
+    nextReset, quotaRest, peopleGroups, sameCategory, isOpen, parseChat, newMessages, chatMark, chatPieces,
     CUT_MARK, toNumber, isTotalRow, sheetRows, calculate, searchWords, countHits, passages,
     uid, clock, localDay, validDay, dateFromFileName, resolveDate, statusRank, compareNewest, ranked, latest, older, alive,
     normTitle, stable, pickNewer, metaOf, mergeTopic, diffTopic, convertOldTopic, rescueSamples, toTopicList

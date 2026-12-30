@@ -1,5 +1,5 @@
 // Always tries the internet first, so updates arrive at once. Uses the saved copy when offline.
-const CACHE_NAME = 'mindvault-v7';
+const CACHE_NAME = 'mindvault-v8';
 const SHARED = 'mindvault-shared'; // things shared from WhatsApp and other apps, until the app picks them up
 const ASSETS = ['./', './index.html', './styles.css', './core.js', './firebase-config.js', './sync.js', './app.js', './manifest.json', './icon.svg', './icon-192.png'];
 

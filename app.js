@@ -327,6 +327,26 @@
     return `${list('office', 'Office')}${list('personal', 'Personal')}<option value="to_sort|">To Sort</option>`;
   }
 
+  // Two categories that mean the same, for example after an import. The first one in the list is the person's own.
+  function doubleCategory() {
+    const keep = state.prefs.keepCats || [];
+    for (const sp of ['office', 'personal']) {
+      const list = state.categories[sp] || [];
+      for (let j = 1; j < list.length; j++) for (let i = 0; i < j; i++) if (C.sameCategory(list[i], list[j]) && !keep.includes(`${list[i].id}|${list[j].id}`)) return { sp, own: list[i], extra: list[j] };
+    }
+    return null;
+  }
+  function joinCategory({ sp, own, extra }) {
+    let n = 0;
+    state.topics.forEach((t) => { if (t.space === sp && t.categoryId === extra.id) { t.categoryId = own.id; touch(t); if (C.alive(t)) n += 1; } });
+    const words = [...new Set([own.keywords, extra.keywords].join(',').split(',').map((w) => w.trim()).filter(Boolean))].join(', ');
+    state.categories[sp] = state.categories[sp].filter((c) => c.id !== extra.id).map((c) => (c.id === own.id ? { ...c, keywords: words } : c));
+    touch(state.categories);
+    if (ui.categoryId === extra.id) ui.categoryId = own.id;
+    saveState(); render();
+    showBanner(`"${extra.name}" is now part of "${own.name}"${n ? `, with its ${n} ${n === 1 ? 'topic' : 'topics'}` : ''}.`, 'ok');
+  }
+
   const needsCheck = (t) => Object.values(t.entries).some((e) => !e.deleted && e.needsCheck);
 
   function visibleTopics() {
@@ -371,6 +391,13 @@
     if (!nCheck) ui.onlyCheck = false;
     $('check-bar').classList.toggle('hidden', !nCheck);
     $('check-bar').innerHTML = nCheck ? `<span>${nCheck} ${nCheck === 1 ? 'topic needs' : 'topics need'} a date check, so the order is right.</span><button class="ghost-btn strong" data-act="toggle-check">${ui.onlyCheck ? 'Show all' : 'Check now'}</button>` : '';
+
+    const twin = doubleCategory();
+    $('twin-bar').classList.toggle('hidden', !twin);
+    if (twin) {
+      const n = all.filter((t) => t.space === twin.sp && t.categoryId === twin.extra.id).length;
+      $('twin-bar').innerHTML = `<span>The categories "${escapeHtml(twin.own.name)}" and "${escapeHtml(twin.extra.name)}" look like the same thing.</span><span class="banner-btns"><button class="secondary-btn" data-twin="join">Join into "${escapeHtml(twin.own.name)}"${n ? ` (${n})` : ''}</button><button class="ghost-btn" data-twin="keep">Keep both</button></span>`;
+    }
 
     const list = visibleTopics();
     const open = who ? list.filter(C.isOpen).length : 0;
@@ -1519,7 +1546,13 @@ Read it as a conversation: who asked for what, what was answered, what was decid
     const cats = parsed.categories;
     if (cats && Array.isArray(cats.office) && Array.isArray(cats.personal)) {
       if (!list.length) state.categories = { office: cats.office, personal: cats.personal, updatedAt: Date.now() };
-      else ['office', 'personal'].forEach((sp) => cats[sp].forEach((c) => { if (!state.categories[sp].some((x) => x.id === c.id)) { state.categories[sp].push(c); state.categories.updatedAt = Date.now(); } }));
+      else ['office', 'personal'].forEach((sp) => cats[sp].forEach((c) => {
+        if (state.categories[sp].some((x) => x.id === c.id)) return;
+        // The person already has this category under another name: use that one.
+        const own = state.categories[sp].find((x) => C.sameCategory(x, c));
+        if (own) { const ids = new Set(list.map((t) => t.id)); state.topics.forEach((t) => { if (ids.has(t.id) && t.space === sp && t.categoryId === c.id) { t.categoryId = own.id; touch(t); } }); return; }
+        state.categories[sp].push(c); state.categories.updatedAt = Date.now();
+      }));
     }
     state.topics = dropSamples(state.topics);
     saveState(); render();
@@ -1825,6 +1858,12 @@ ${data}` }], 'best', say);
     on('ask-close-btn', 'click', () => $('ask-result').classList.add('hidden'));
     on('status-banner-close', 'click', hideBanner);
     on('copy-list-btn', 'click', () => { const l = visibleTopics().filter((t) => !t.isSample); if (l.length) copy(briefText(l, $('brief-title').textContent), `Copied ${l.length} ${l.length === 1 ? 'topic' : 'topics'}. Paste in any Claude chat or project.`); else showBanner('There is nothing of yours to copy in this list yet.', 'warn'); });
+    on('twin-bar', 'click', (e) => {
+      const b = e.target.closest('[data-twin]'); const twin = b && doubleCategory();
+      if (!twin) return;
+      if (b.dataset.twin === 'join') joinCategory(twin);
+      else { savePrefs({ keepCats: [...(state.prefs.keepCats || []), `${twin.own.id}|${twin.extra.id}`] }); render(); }
+    });
     on('cards-list', 'click', onCardClick);
     on('check-bar', 'click', onCardClick);
     on('cards-list', 'change', onCardChange);
